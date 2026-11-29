@@ -28,7 +28,7 @@ SCANCODE_SHORTCUT_KEYS = {
     4: 'a', 7: 'd', 8: 'e', 11: 'h', 19: 'p', 20: 'q', 21: 'r',
     24: 'u', 26: 'w', 22: 's', 30: '1', 31: '2', 32: '3', 33: '4',
     34: '5', 40: 'enter', 41: 'escape', 42: 'backspace', 43: 'tab',
-    44: 'space', 79: 'right', 80: 'left', 81: 'down', 82: 'up',
+    44: 'space', 76: 'delete', 79: 'right', 80: 'left', 81: 'down', 82: 'up',
     225: 'shift', 229: 'shift',
 }
 WINDOWS_PHYSICAL_VKS = {
@@ -37,7 +37,7 @@ WINDOWS_PHYSICAL_VKS = {
     '1': 0x31, '2': 0x32, '3': 0x33, '4': 0x34, '5': 0x35,
     'space': 0x20, 'enter': 0x0D, 'escape': 0x1B, 'backspace': 0x08,
     'tab': 0x09, 'left': 0x25, 'up': 0x26, 'right': 0x27,
-    'down': 0x28, 'shift': 0x10,
+    'down': 0x28, 'delete': 0x2E, 'shift': 0x10,
 }
 _windows_get_async_key_state = None
 _windows_key_state_loaded = False

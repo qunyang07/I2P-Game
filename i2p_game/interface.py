@@ -3,11 +3,13 @@
 from math import ceil, cos, pi, sin
 from textwrap import wrap
 
+from .combat_fx import CombatEffects, GROUND_EFFECTS, posed_position
 from .config import (
     BASE, BASE_RADIUS, BG, BLUE, BORDER, BOSS_KIND, BOSS_PHASE_COUNT, BOSS_WAVE,
-    DEFENSES, ENEMY_KINDS, FIELD, GOLD, GREEN, HEIGHT, MAX_BASE_HP, MUTED,
+    DEFENSES, DOG_EFFECT_DURATION, ENEMY_KINDS, FIELD, GOLD, GREEN, HEIGHT,
+    MAX_BASE_HP, MUTED,
     ALL_PADS, HARD_PAD_COSTS, PADS, PANEL, FIELD2_START_WAVE, PLAYER_MELEE_COOLDOWN,
-    PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RANGED_INTERVAL,
+    PLAYER_MELEE_RANGE, PLAYER_RANGED_INTERVAL,
     PLAYER_RANGED_RANGE,
     PURPLE, RED, REPAIR_COST, REPAIR_HP, SIDE, TEXT, WIDTH,
     UPGRADE_COSTS, UPGRADES,
@@ -15,11 +17,15 @@ from .config import (
 from .models import Button
 from .game import Game
 from .geometry import distance, inside
+from .resource_icons import draw_resource_icon
 
 FRAME_INK = '#09151c'
 FRAME_EDGE = '#587575'
 FRAME_INSET = '#233941'
 BASE_DAMAGE_FLASH_DURATION = 0.72
+PREP_REPAIR, PREP_UPGRADE, PREP_DEMOLISH, PREP_NEXT_WAVE = range(
+    len(DEFENSES), len(DEFENSES) + 4
+)
 (
     TUTORIAL_MOVE, TUTORIAL_MELEE, TUTORIAL_GATHER, TUTORIAL_PAD,
     TUTORIAL_BUILD, TUTORIAL_UPGRADE, TUTORIAL_REPAIR, TUTORIAL_START,
@@ -38,6 +44,7 @@ COURTYARD_STONES = tuple(
 class Interface:
     def __init__(self, canvas):
         self.canvas = canvas
+        self.combat_fx = CombatEffects(canvas)
         self.game = Game()
         self.keys = set()
         self.focus_hold_elapsed = {}
@@ -70,6 +77,7 @@ class Interface:
         self.encyclopedia_focus_category = 0
         self.encyclopedia_focus_profile = 0
         self.exit_confirmation = False
+        self.demolition_request = None
         self.quit_requested = False
 
     def word(self, chinese, english):
@@ -117,7 +125,7 @@ class Interface:
     def refresh_focus_flash(self):
         target = (
             self.game.phase,
-            self.exit_confirmation,
+            self.confirmation_open,
             self.focused_button_index,
             (self.prepare_focus_area, self.prepare_focused_pad)
             if self.game.phase == 'prepare' else None,
@@ -244,11 +252,11 @@ class Interface:
             return False
         if (self.game.phase == 'prepare'
                 and self.focused_button_index == self.prepare_defense_button_start
-                + len(DEFENSES) + 2):
+                + PREP_NEXT_WAVE):
             return False
         if (self.game.phase == 'prepare'
                 and self.prepare_defense_button_start <= self.focused_button_index
-                < self.prepare_defense_button_start + len(DEFENSES) + 2):
+                < self.prepare_defense_button_start + PREP_NEXT_WAVE):
             self.game.selected_pad = self.prepare_focused_pad
         self.buttons[self.focused_button_index].action()
         self.advance_tutorial()
@@ -267,13 +275,8 @@ class Interface:
 
     def move_defense_selection(self, direction):
         start = self.prepare_defense_button_start
-        repair_index = start + len(DEFENSES)
-        upgrade_index = repair_index + 1
-        next_wave_index = upgrade_index + 1
-        focus_order = [
-            *range(start, repair_index), repair_index, upgrade_index,
-            next_wave_index,
-        ]
+        repair_index = start + PREP_REPAIR
+        focus_order = range(start, start + PREP_NEXT_WAVE + 1)
         if self.prepare_focus_area == 'pad':
             next_focus = self.prepare_focused_defense_kind
         else:
@@ -312,6 +315,7 @@ class Interface:
         self.prepare_selection_active = False
         self.prepare_focus_area = None
         self.prepare_focused_defense_kind = 0
+        self.demolition_request = None
 
     def start(self, difficulty='normal'):
         self.reset_session_controls()
@@ -443,13 +447,48 @@ class Interface:
     def ask_to_quit(self):
         self.exit_confirmation = True
         self.focused_button_index = 0
+        self.buttons.clear()
 
     def cancel_quit(self):
         self.exit_confirmation = False
         self.focused_button_index = 0
+        self.buttons.clear()
 
     def confirm_quit(self):
         self.quit_requested = True
+
+    @property
+    def confirmation_open(self):
+        return self.exit_confirmation or self.demolition_request is not None
+
+    def ask_demolition(self):
+        game = self.game
+        if game.phase != 'prepare':
+            return
+        if game.tutorial_active:
+            game.message('拆除功能會在正式遊戲開放', 'Dismantling is available in a live game')
+            return
+        index = self.prepare_focused_pad
+        tower = game.towers[index]
+        if tower is None:
+            game.message('請先選擇已建造的設施', 'Select a built defense first')
+            return
+        self.demolition_request = index, tower
+        self.focused_button_index = 0
+        self.buttons.clear()
+
+    def cancel_demolition(self):
+        self.demolition_request = None
+        self.focused_button_index = self.prepare_defense_button_start + PREP_DEMOLISH
+        self.buttons.clear()
+
+    def confirm_demolition(self):
+        if self.demolition_request is None:
+            return
+        index, tower = self.demolition_request
+        self.cancel_demolition()
+        if self.game.towers[index] is tower:
+            self.game.demolish_tower(index)
 
     def pause(self):
         if self.game.phase in ('combat', 'prepare'):
@@ -458,6 +497,8 @@ class Interface:
             self.focus_paused = False
 
     def focus_lost(self):
+        if self.demolition_request is not None:
+            self.cancel_demolition()
         if self.game.phase in ('combat', 'prepare'):
             self.before_pause = self.game.phase
             self.game.phase = 'pause'
@@ -484,21 +525,21 @@ class Interface:
         if self.is_focus_repeat_key(key):
             self.focus_hold_elapsed[key] = 0.0
             self.focus_repeat_elapsed[key] = 0.0
-        if self.exit_confirmation:
+        if self.confirmation_open:
             if key == 'escape':
-                self.cancel_quit()
-            elif key in ('enter', 'space'):
-                if self.focused_button_index == 0:
+                if self.exit_confirmation:
                     self.cancel_quit()
                 else:
-                    self.confirm_quit()
-            elif key in ('up', 'down', 'left', 'right'):
-                step = -1 if key in ('left', 'up') else 1
-                self.focused_button_index = (
-                    (self.focused_button_index or 0) + step
-                ) % 2
-            elif key == 'tab':
-                self.focused_button_index = 1 - (self.focused_button_index or 0)
+                    self.cancel_demolition()
+            elif key in ('enter', 'space'):
+                confirm = self.focused_button_index == 1
+                if self.exit_confirmation:
+                    action = self.confirm_quit if confirm else self.cancel_quit
+                else:
+                    action = self.confirm_demolition if confirm else self.cancel_demolition
+                action()
+            else:
+                self.repeat_focus_navigation(key)
             return
         if key == 'tab':
             if self.game.phase == 'prepare':
@@ -577,6 +618,8 @@ class Interface:
                     self.game.repair()
                 elif key == 'u':
                     self.game.upgrade_tower()
+                elif key == 'delete':
+                    self.ask_demolition()
                 elif key == 'p':
                     self.move_pad_selection()
                 elif key in ('1', '2', '3', '4', '5'):
@@ -615,18 +658,13 @@ class Interface:
             return True
         if key not in ('up', 'down', 'left', 'right'):
             return False
-        return self.exit_confirmation or self.game.phase in (
+        return self.confirmation_open or self.game.phase in (
             'title', 'encyclopedia', 'prepare', 'pause'
         )
 
     def repeat_focus_navigation(self, key):
-        if self.exit_confirmation:
-            if key in ('up', 'down', 'left', 'right'):
-                step = -1 if key in ('left', 'up') else 1
-                self.focused_button_index = (
-                    (self.focused_button_index or 0) + step
-                ) % 2
-            elif key == 'tab':
+        if self.confirmation_open:
+            if key in ('up', 'down', 'left', 'right', 'tab'):
                 self.focused_button_index = 1 - (self.focused_button_index or 0)
             return
         if key == 'tab':
@@ -700,6 +738,12 @@ class Interface:
     def click(self, x, y):
         if self.drawn_phase != self.game.phase:
             return
+        if self.confirmation_open:
+            for button in self.buttons:
+                if inside(x, y, button.bounds):
+                    button.action()
+                    break
+            return
         for button_index in range(len(self.buttons) - 1, -1, -1):
             button = self.buttons[button_index]
             if inside(x, y, button.bounds):
@@ -752,6 +796,8 @@ class Interface:
         self.focus_flash_elapsed += frame_dt
         self.base_damage_flash = max(0.0, self.base_damage_flash - frame_dt)
         self.update_focus_key_repeat(dt)
+        if self.demolition_request is not None:
+            return
         keys = self.keys
         if movement_keys is not None:
             keys = self.keys | set(movement_keys)
@@ -814,7 +860,8 @@ class Interface:
                     self.text(x, y + 10, f'{cost[0]}P/{cost[1]}E', 8, MUTED, 'center')
             else:
                 defense = DEFENSES[tower.kind]
-                draw.sprite(defense.artwork, x, y + 22)
+                pose_x, pose_y = posed_position(x, y, tower.attack_pose)
+                draw.sprite(defense.artwork, pose_x, pose_y + 22)
                 self.pixel_frame((x + 9, y - 25, 16, 16), FRAME_INSET,
                                  defense.color, step=2, rim=1)
                 self.text(x + 17, y - 17, str(tower.upgrade_level), 10, TEXT, 'center')
@@ -824,30 +871,44 @@ class Interface:
                 if defense.mode == 'wall' and tower.max_hp:
                     self.bar(x - 24, y + 23, 48, 4, tower.hp / tower.max_hp, RED)
                 if tower.effect > 0 and defense.mode == 'stun':
-                    draw.circle(x, y, 36, None, outline=defense.color, width=2)
-                elif tower.effect > 0 and defense.mode == 'trap':
-                    draw.circle(x, y, 34, None, outline=defense.color, width=2)
+                    self.combat_fx.ring((x, y + 9), 29, '#f5b96a', gap=0.16, width=2)
                 elif (tower.effect > 0 and defense.mode == 'dog'
                       and self.game.phase == 'combat'):
-                    draw.image('bark', x - 17, y - 55)
+                    self.combat_fx.bark(pose_x, pose_y, tower.effect / DOG_EFFECT_DURATION)
                 if tower.wait > 0 and tower.wait_total > 0:
                     self.cooldown_ring(x, y, 27.5,
                                        tower.wait / tower.wait_total, '#3a3a3a')
 
     def draw_entities(self):
         draw, game = self.canvas, self.game
+        for effect in game.attack_effects:
+            if effect.style in GROUND_EFFECTS:
+                self.combat_fx.draw(effect)
         for drop in game.drops:
-            self.draw_resource_icon(round(drop.x), round(drop.y), energy=drop.energy)
+            x, ground_y = round(drop.x), round(drop.y)
+            lift = min(drop.lift, max(0, ground_y - FIELD[1] - 10))
+            y = round(ground_y - lift)
+            if drop.flight_left > 0:
+                self.pixel_box((x - 6, ground_y - 1, 12, 3), '#273937', 1)
+                if lift >= 7:
+                    glint = '#efcbff' if drop.energy else '#fff0b5'
+                    spark_x, spark_y = x + 10, y - 6
+                    draw.rect(spark_x - 2, spark_y, 5, 1, glint)
+                    draw.rect(spark_x, spark_y - 2, 1, 5, glint)
+            draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15)
         for enemy in game.enemies:
             kind = ENEMY_KINDS[enemy.kind]
             x, y, radius = enemy.x, enemy.y, kind.radius
+            if enemy.dash_left > 0 and enemy.stunned <= 0:
+                self.combat_fx.dash((x, y), BASE, enemy.dash_left)
             if enemy.stunned:
                 draw.circle(x, y, radius + 7, '#4e613c', outline=GOLD, width=2)
             elif enemy.slowed:
                 draw.circle(x, y, radius + 4, '#427085', outline=BLUE)
             draw.circle(x, y, radius, '#63323c', outline=kind.color, width=2)
-            sprite_foot = y + (24 if kind.boss else 8)
-            sprite_top = draw.sprite(kind.artwork, x, sprite_foot)
+            pose_x, pose_y = posed_position(x, y, enemy.attack_pose)
+            sprite_foot = pose_y + (24 if kind.boss else 8)
+            sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot)
             if enemy.knockback_effect > 0:
                 icon_x = (x - radius - 25 if x > BASE[0]
                           else x + radius + 3)
@@ -858,7 +919,7 @@ class Interface:
                               '#ffd60a' if progress < 1.0 else '#34c759')
                 lamp_height = max(9, (sprite_foot - sprite_top) * 0.3) * 1.33
                 lamp_width = lamp_height * 0.46
-                lamp_left = x + radius * 0.55
+                lamp_left = pose_x + radius * 0.55
                 lamp_top = sprite_top + 1
                 draw.rect(lamp_left, lamp_top, lamp_width, lamp_height,
                           '#20252a', outline='#050708', line_width=1)
@@ -869,30 +930,21 @@ class Interface:
                     draw.circle(lamp_left + lamp_width / 2, center_y,
                                 bulb_radius, color if lamp_color == color else inactive)
             if not kind.boss:
-                self.bar(x - 17, sprite_top - 6, 34, 4,
+                self.bar(pose_x - 17, sprite_top - 6, 34, 4,
                          enemy.hp / enemy.max_hp, RED, border=1)
-        for shot in game.shots:
-            draw.line(shot.origin, shot.target, shot.color, width=2)
-            draw.circle(*shot.target, 4, shot.color)
-            if shot.artwork:
-                draw.sprite(shot.artwork, shot.target[0], shot.target[1] + 8)
         for projectile in game.projectiles:
-            if projectile.artwork:
-                draw.sprite(projectile.artwork, projectile.x, projectile.y + 10)
-            else:
-                draw.circle(projectile.x, projectile.y, projectile.radius,
-                            projectile.color, outline='#101820', width=1)
+            self.combat_fx.projectile(projectile)
         x, y = game.player_x, game.player_y
-        sprite_top = y - 77  # Defender sprite is 84 px tall and drawn with a 7 px foot offset.
+        pose_x, pose_y = posed_position(x, y, game.player_attack_pose)
+        sprite_top = pose_y - 77  # Defender sprite is 84 px tall with a 7 px foot offset.
         if game.hurt_wait <= 0 or int(game.hurt_wait * 24) % 2 == 0:
             draw.circle(x, y, 15, '#224e68', outline=BLUE, width=2)
-            draw.sprite('defender', x, y + 7)
-        self.bar(x - 21, sprite_top - 7, 42, 5,
+            draw.sprite('defender', pose_x, pose_y + 7)
+        self.bar(pose_x - 21, sprite_top - 7, 42, 5,
                  game.player_hp / game.max_player_hp, BLUE, border=1)
-        if game.melee_flash > 0:
-            progress = 1 - game.melee_flash / PLAYER_MELEE_FLASH_DURATION
-            reach = PLAYER_MELEE_RANGE * (0.58 + 0.42 * progress)
-            draw.circle(x, y, reach, None, outline=GOLD, width=4)
+        for effect in game.attack_effects:
+            if effect.style not in GROUND_EFFECTS:
+                self.combat_fx.draw(effect)
         for number in game.damage_numbers:
             progress = number.age / number.lifetime
             number_y = number.y - 20 - progress * 32
@@ -918,21 +970,6 @@ class Interface:
         self.canvas.rect(0, bottom, WIDTH, HEIGHT - bottom, BG)
         self.canvas.rect(0, top, left, height, BG)
         self.canvas.rect(right, top, WIDTH - right, height, BG)
-
-    def draw_resource_icon(self, x, y, *, energy, scale=1.0):
-        draw = self.canvas
-        if energy:
-            outer, inner = 14 * scale, 11 * scale
-            self.pixel_box((x - outer / 2, y - outer / 2, outer, outer),
-                           FRAME_INK, 4 * scale)
-            self.pixel_box((x - inner / 2, y - inner / 2, inner, inner),
-                           PURPLE, 3 * scale)
-            draw.rect(x - 2 * scale, y - 3 * scale, 4 * scale, scale, '#f1e5ff')
-        else:
-            outer, inner = 11 * scale, 8 * scale
-            draw.rect(x - outer / 2, y - outer / 2, outer, outer, FRAME_INK)
-            draw.rect(x - inner / 2, y - inner / 2, inner, inner, GOLD)
-            draw.rect(x - 3 * scale, y - 3 * scale, 6 * scale, scale, '#fff0be')
 
     def bar(self, x, y, width, height, fraction, color, border=0):
         draw = self.canvas
@@ -969,7 +1006,7 @@ class Interface:
         accent, background = (PURPLE, '#2b2140') if energy else (GOLD, '#382918')
         self.pixel_frame((x, 26, 82, 54), background, accent)
         self.label(x + 9, 38, *title, 12, MUTED)
-        self.draw_resource_icon(x + 16, 60, energy=energy, scale=1.5)
+        draw_resource_icon(self.canvas, x + 16, 60, energy=energy, scale=1.5)
         self.text(x + 51, 60, str(amount), 24, accent, 'center')
 
     def draw_hud(self):
@@ -1084,16 +1121,16 @@ class Interface:
             self.button_surface(bounds, defense.color)
             self.text(876, center_y, f'{index + 1}  {self.word(*defense.name)}', 15)
             parts, energy = defense.cost
-            self.draw_resource_icon(1033, center_y, energy=False)
+            draw_resource_icon(self.canvas, 1033, center_y, energy=False)
             self.text(1056, center_y, str(parts), 14, GOLD, 'e')
-            self.draw_resource_icon(1076, center_y, energy=True)
+            draw_resource_icon(self.canvas, 1076, center_y, energy=True)
             self.text(1104, center_y, str(energy), 14, PURPLE, 'e')
             self.buttons.append(Button(
                 bounds, lambda kind=index: self.build_defense(kind),
             ))
             if inside(*self.pointer, bounds):
                 hovered_defense = index
-        if game.phase == 'prepare':
+        if game.phase == 'prepare' and not self.confirmation_open:
             active_defense = hovered_defense
             if (active_defense is None and self.prepare_focus_area != 'pad'
                     and self.focused_button_index is not None):
@@ -1122,10 +1159,13 @@ class Interface:
             upgrade_title = ('U  升級選取設施', 'U  Upgrade selected defense')
         self.button(868, 523, 246, 35, upgrade_title,
                     game.upgrade_tower, BLUE, True, size=13)
+        self.button(868, 566, 246, 33, ('Del  拆除選取設施', 'Del  Dismantle defense'),
+                    self.ask_demolition, RED, size=13,
+                    selected_outline=tower is not None and not game.tutorial_active)
         start_title = ('Backspace  開始 Boss 戰', 'Backspace  Start boss fight') if game.boss_preparation else (
             'Backspace  開始下一波', 'Backspace  Start next wave'
         )
-        self.button(868, 585, 246, 43, start_title, self.start_next_wave,
+        self.button(868, 607, 246, 43, start_title, self.start_next_wave,
                     RED, True, size=14)
 
     def draw_defense_tooltip(self, index):
@@ -1186,10 +1226,12 @@ class Interface:
         rows = (
             ('Tab / Shift+Tab 切換按鈕，Enter 選取；WASD 移動，備戰時方向鍵選塔種與塔位。', 'Tab / Shift+Tab focus buttons; Enter selects. WASD moves; arrows choose type and slot in prep.'),
             ('附近敵人會被自動攻擊；金色零件與紫色能量會飛向靠近的玩家。', 'Auto attacks target nearby foes. Gold parts and purple energy fly to you when nearby.'),
-            ('備戰時上下選塔種、左右選塔位；按 Enter 或 1–5 建造。', 'In prep, up/down choose type; left/right choose slot. Enter or 1–5 builds.'),
+            ('備戰時方向鍵選塔種與塔位，按 Enter 或 1–5 建造，Delete 拆除。',
+             'In prep, use arrows to select. Enter or 1–5 builds, and Delete dismantles.'),
             ('紅綠燈暈眩群敵；圍牆擋路但會被打壞；成功湖淹一隻敵人。', 'Traffic light stuns groups; walls block and break; Cheng Kung Lake drowns one enemy.'),
             ('牛排範圍攻擊並擊退敵人；奶蛋發射器遠攻並波及附近敵人。R 修禮堂，U 升級設施。', 'Steak attacks and knocks back nearby enemies; egg launcher fires far and splashes. R repairs; U upgrades.'),
-            ('熊耐打近攻；小熊會衝刺；牛來會遠距攻擊。', 'Bear is tough and melee; small bears dash; Niulai attacks at range.'),
+            ('熊耐打近攻；小熊會衝刺；牛來會發射紅色光彈。',
+             'Bear is tough and melee. Small bears dash. Niulai fires red bolts.'),
             ('奶龍血量中等、移動快，會追擊玩家並造成中高傷害；第二波開始出現。', 'Nailong has medium health, moves fast, and chases the player with hard-hitting attacks. It joins from Wave 2.'),
             ('守住禮堂並擊敗 Boss 獲勝；玩家或禮堂生命歸零則失敗。', 'Defeat the boss while keeping both HP bars above zero to win.'),
         )
@@ -1405,7 +1447,7 @@ class Interface:
             self.tutorial_marker((enemy.x - 25, enemy.y - 58, 50, 76))
         elif step == TUTORIAL_GATHER and game.drops:
             left = min(drop.x for drop in game.drops) - 14
-            top = min(drop.y for drop in game.drops) - 14
+            top = min(drop.y - drop.lift for drop in game.drops) - 14
             right = max(drop.x for drop in game.drops) + 14
             bottom = max(drop.y for drop in game.drops) + 14
             self.tutorial_marker((left, top, right - left, bottom - top))
@@ -1418,9 +1460,9 @@ class Interface:
 
         button_offset = {
             TUTORIAL_BUILD: 1,
-            TUTORIAL_UPGRADE: len(DEFENSES) + 1,
-            TUTORIAL_REPAIR: len(DEFENSES),
-            TUTORIAL_START: len(DEFENSES) + 2,
+            TUTORIAL_UPGRADE: PREP_UPGRADE,
+            TUTORIAL_REPAIR: PREP_REPAIR,
+            TUTORIAL_START: PREP_NEXT_WAVE,
         }.get(step)
         if button_offset is not None and game.phase == 'prepare':
             x, y, width, height = self.buttons[
@@ -1511,6 +1553,27 @@ class Interface:
         self.button(592, 358, 185, 46, ('結束遊戲', 'Quit game'),
                     self.confirm_quit, RED, True, size=16)
 
+    def draw_demolition_confirmation(self):
+        index, tower = self.demolition_request
+        defense = DEFENSES[tower.kind]
+        parts, energy = self.game.demolition_refund(index)
+        self.overlay(348, 224, 456, 270)
+        self.label(576, 261, '拆除防禦設施', 'Dismantle defense', 24, TEXT, 'center')
+        self.pixel_frame((389, 292, 74, 74), FRAME_INSET, defense.color)
+        self.canvas.portrait(defense.artwork, 396, 299, 60)
+        self.label(480, 313,
+                   f'{defense.name[0]} Lv.{tower.upgrade_level}（建造點 {index + 1}）',
+                   f'{defense.name[1]} Lv.{tower.upgrade_level} (Pad {index + 1})', 15)
+        self.label(480, 347, f'返還 {parts} 零件 / {energy} 能量',
+                   f'Refund {parts} parts / {energy} energy', 16, GOLD)
+        self.label(576, 395, '返還建造費與升級費的一半，各自向下取整。',
+                   'Half the build and upgrade costs, rounded down per resource.',
+                   13, MUTED, 'center')
+        self.button(380, 425, 176, 43, ('取消', 'Cancel'), self.cancel_demolition,
+                    GREEN, True, size=16)
+        self.button(596, 425, 176, 43, ('確認拆除', 'Dismantle'), self.confirm_demolition,
+                    RED, True, size=16)
+
     def draw(self):
         game = self.game
         if self.drawn_phase != game.phase:
@@ -1527,8 +1590,9 @@ class Interface:
         self.refresh_focus_flash()
         self.drawn_phase = game.phase
         self.buttons.clear()
-        pause_menu_focus = self.focused_button_index if game.phase == 'pause' else None
-        if game.phase == 'pause':
+        dialog_over_field = game.phase == 'pause' or self.demolition_request is not None
+        dialog_focus = self.focused_button_index if dialog_over_field else None
+        if dialog_over_field:
             self.focused_button_index = None
         self.canvas.clear(BG)
         self.draw_field()
@@ -1549,8 +1613,8 @@ class Interface:
             else:
                 self.label(36, 690, '藍圈是守衛；敵人外觀表示種類，金圈表示暈眩。',
                            'Blue ring marks the defender; sprites show enemy types, gold means stunned.', 14, MUTED)
-        if game.phase == 'pause':
-            self.focused_button_index = pause_menu_focus
+        if dialog_over_field:
+            self.focused_button_index = dialog_focus
         if game.phase == 'title':
             if self.exit_confirmation:
                 modal_focus = self.focused_button_index
@@ -1578,6 +1642,8 @@ class Interface:
             self.draw_result(game.phase == 'win')
         if self.exit_confirmation:
             self.draw_exit_confirmation()
+        elif self.demolition_request is not None:
+            self.draw_demolition_confirmation()
         if (self.focused_button_index is not None
                 and self.focused_button_index >= len(self.buttons)):
             self.focused_button_index = len(self.buttons) - 1 if self.buttons else None

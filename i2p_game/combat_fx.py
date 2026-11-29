@@ -1,0 +1,313 @@
+"""Pixel effects for combat. All positions and timers here are visual only."""
+
+from math import cos, hypot, pi, sin, tau
+
+from .config import NIULAI_PROJECTILE_COLOR
+
+
+BLUE = ('#173b60', '#52ccff', '#e3faff')
+GOLD = ('#754021', '#ffbc51', '#fff3c8')
+VIOLET = ('#3b295f', '#b677ff', '#f2dbff')
+CORAL = ('#702638', '#ff6575', '#ffe4cc')
+SCARLET = ('#591a2d', NIULAI_PROJECTILE_COLOR, '#ffe0d9')
+AQUA = ('#22536b', '#4bd3df', '#d9ffff')
+STONE = ('#34434a', '#839395', '#fff3cd')
+SIGNAL = ('#704724', '#ffab43', '#fff2a7')
+MINT = ('#26584c', '#7ff1b0', '#efffe4')
+
+GROUND_EFFECTS = {'sweep', 'stop_wave', 'lake_ripple'}
+
+
+def posed_position(x, y, pose):
+    if pose is None:
+        return x, y
+    progress = min(1.0, pose.age / pose.duration)
+    return (
+        x + pose.dx * (1 - progress) ** 2,
+        y + pose.dy * (1 - progress) ** 2 - pose.lift * sin(pi * progress),
+    )
+
+
+def heading(origin, target):
+    dx, dy = target[0] - origin[0], target[1] - origin[1]
+    length = hypot(dx, dy)
+    return (dx / length, dy / length) if length else (1, 0)
+
+
+def shift(point, direction, forward, side=0):
+    x, y = point
+    dx, dy = direction
+    return x + dx * forward - dy * side, y + dy * forward + dx * side
+
+
+class CombatEffects:
+    def __init__(self, canvas):
+        self.canvas = canvas
+
+    def diamond(self, point, direction, length, width, color, outline=None):
+        self.canvas.polygon((
+            shift(point, direction, length),
+            shift(point, direction, 0, width),
+            shift(point, direction, -length),
+            shift(point, direction, 0, -width),
+        ), color, outline=outline)
+
+    def sparks(self, point, progress, palette, reach, count=7, turn=0.0):
+        dark, mid, light = palette
+        color = light if progress < 0.46 else mid if progress < 0.78 else dark
+        spread = reach * (0.20 + 0.80 * progress)
+        for index in range(count):
+            angle = index * tau / count + turn
+            direction = cos(angle), sin(angle)
+            distance = spread * (1.0 if index % 2 == 0 else 0.67)
+            center = shift(point, direction, distance)
+            self.diamond(center, direction, 2 + 4 * (1 - progress), 1.5,
+                         color, outline=dark if progress < 0.55 else None)
+
+    def ring(self, point, radius, color, *, height=0.68, turn=0.0, gap=0.10, width=2):
+        if radius < 2:
+            return
+        x, y = point
+        for index in range(12):
+            angle = index * tau / 12 + turn
+            points = [
+                (
+                    x + cos(angle + advance) * radius,
+                    y + sin(angle + advance) * radius * height,
+                )
+                for advance in (gap, tau / 24, tau / 12 - gap)
+            ]
+            self.canvas.line(points[0], points[1], color, width=width)
+            self.canvas.line(points[1], points[2], color, width=width)
+
+    def sweep(self, point, reach, progress):
+        x, y = point
+        radius = reach * (0.54 + 0.46 * (1 - (1 - progress) ** 2))
+        dark, mid, light = GOLD
+        for arc in range(3):
+            start = arc * tau / 3 + 2.7 * progress
+            outer, inner = [], []
+            for index in range(10):
+                ratio = index / 9
+                angle = start + ratio * 1.66
+                edge = (3 + 10 * (1 - progress)) * sin(pi * ratio)
+                outer.append((x + cos(angle) * radius, y + sin(angle) * radius))
+                inner.append((x + cos(angle) * (radius - edge),
+                              y + sin(angle) * (radius - edge)))
+            self.canvas.polygon(outer + inner[::-1], mid if progress < 0.78 else dark,
+                                outline=dark)
+            if progress < 0.72:
+                for first, second in zip(outer[2:8], outer[3:9]):
+                    self.canvas.line(first, second, light, width=2)
+        self.sparks(point, progress, GOLD, reach * 1.13, count=9, turn=progress)
+
+    def enemy_slash(self, style, point, aim, progress):
+        palette = CORAL if style == 'bear' else GOLD
+        dark, mid, light = palette
+        offsets = (-9, 0, 9) if style == 'bear' else (-6, 6)
+        for offset in offsets:
+            center = shift(point, aim, 10 * progress - 5, offset)
+            self.canvas.polygon((
+                shift(center, aim, -12, -8), shift(center, aim, 4, -4),
+                shift(center, aim, 13, 8), shift(center, aim, 1, 3),
+            ), mid if progress < 0.76 else dark, outline=dark)
+            if progress < 0.57:
+                self.canvas.line(shift(center, aim, -7, -6),
+                                 shift(center, aim, 11, 7), light, width=2)
+        self.sparks(point, progress, palette, 26, turn=0.35)
+
+    def bite(self, point, aim, progress):
+        dark, mid, light = GOLD
+        spread = 5 + 11 * abs(0.5 - progress) * 2
+        for side in (-1, 1):
+            jaw = shift(point, aim, 5 * progress, side * spread)
+            self.canvas.polygon((
+                shift(jaw, aim, -11, 5 * side), shift(jaw, aim, 13, 3 * side),
+                shift(jaw, aim, 9, -5 * side), shift(jaw, aim, 3, -side),
+                shift(jaw, aim, -1, -6 * side), shift(jaw, aim, -6, -side),
+            ), light if progress < 0.58 else mid, outline=dark)
+        self.sparks(point, progress, GOLD, 24, count=5, turn=0.4)
+
+    def stomp(self, point, radius, progress):
+        dark, mid, light = CORAL
+        self.ring(point, radius * (0.45 + 0.75 * progress),
+                  mid if progress < 0.68 else dark, turn=0.14, width=3)
+        self.ring(point, radius * (0.24 + 0.47 * progress), light if progress < 0.45 else dark,
+                  turn=0.30, width=2)
+        for index in range(7):
+            angle = index * tau / 7 + 0.29
+            along = cos(angle), sin(angle) * 0.72
+            length = radius * (0.26 + 0.60 * progress) * (0.8 + 0.1 * (index % 3))
+            elbow = shift(point, along, length * 0.53, 5 * (-1) ** index)
+            start, end = shift(point, along, 5), shift(point, along, length)
+            self.canvas.line(start, elbow, dark, width=3)
+            self.canvas.line(elbow, end, dark, width=2)
+            if progress < 0.48:
+                self.canvas.line(start, elbow, light, width=1)
+        self.sparks(point, progress, CORAL, radius * 1.28, count=10)
+
+    def splash(self, point, radius, progress):
+        x, y = point
+        dark, mid, light = AQUA
+        self.ring(point, radius * (0.22 + 0.78 * progress), mid, height=0.55)
+        self.ring(point, radius * (0.10 + 0.56 * progress), dark, height=0.55, turn=0.18)
+        height = 31 * sin(pi * progress)
+        for index in range(-2, 3):
+            spread = index * (3 + 5 * progress)
+            top = y - height * (1.0 - abs(index) * 0.16)
+            self.canvas.polygon((
+                (x + spread - 5, y), (x + spread - 3, top + 8),
+                (x + spread, top), (x + spread + 3, top + 7), (x + spread + 5, y),
+            ), mid, outline=dark)
+            self.canvas.rect(x + spread - 1, top - 4, 2, 4, light)
+        self.sparks((x, y - 6), progress, AQUA, radius, count=6)
+
+    def muzzle(self, point, aim, progress, palette, size):
+        dark, mid, light = palette
+        center = shift(point, aim, 10 + 6 * progress)
+        self.diamond(center, aim, size * (1 - 0.55 * progress), size * 0.40,
+                     light if progress < 0.55 else mid, outline=dark)
+        self.sparks(center, progress, palette, size * 2.3, count=6, turn=0.30)
+
+    def upgrade(self, point, radius, progress):
+        x, y = point
+        dark, mid, light = GOLD
+        color = light if progress < 0.53 else mid
+        self.ring(point, radius * (0.52 + 0.54 * progress), color, height=0.52, width=2)
+        self.ring(point, radius * (0.32 + 0.59 * progress), mid, height=0.52, turn=0.2)
+        for index, side in enumerate((-1, 1, 0)):
+            cx = x + side * (20 + progress * 13)
+            cy = y - 20 - 40 * progress + index * 4
+            span = (8 if side else 12) * (1 - 0.5 * progress)
+            self.canvas.polygon((
+                (cx - span, cy + 7), (cx, cy - 3), (cx + span, cy + 7),
+                (cx + span, cy + 12), (cx, cy + 3), (cx - span, cy + 12),
+            ), color, outline=dark)
+        self.sparks((x, y - 24 - 24 * progress), progress, GOLD, radius, count=8)
+
+    def repair(self, point, radius, progress):
+        x, y = point
+        dark, mid, light = MINT
+        self.ring(point, radius * (0.42 + 0.62 * progress), mid, height=0.60, width=3)
+        self.ring(point, radius * (0.31 + 0.55 * progress), light if progress < 0.65 else dark,
+                  height=0.60, turn=0.19, width=2)
+        for index, offset in enumerate((-48, -25, 0, 25, 48)):
+            cx = x + offset * (0.82 + 0.25 * progress)
+            cy = y - 7 - 48 * progress - 7 * (index % 2)
+            arm = 6 - 2 * progress
+            color = light if progress < 0.65 else mid
+            for width, part in ((4, dark), (2, color)):
+                self.canvas.line((cx - arm, cy), (cx + arm, cy), part, width=width)
+                self.canvas.line((cx, cy - arm), (cx, cy + arm), part, width=width)
+        self.sparks((x, y - 15 - 27 * progress), progress, MINT, radius, count=9)
+
+    def demolish(self, point, radius, progress):
+        self.ring(point, radius * (0.28 + 0.85 * progress), STONE[1], height=0.56)
+        self.sparks(point, progress, STONE, radius * 1.15, count=11, turn=0.4)
+        for index in range(7):
+            angle = index * tau / 7 + 0.32
+            aim = cos(angle), sin(angle)
+            x, y = shift(point, aim, radius * (0.21 + 0.70 * progress))
+            y -= sin(pi * progress) * (9 + index % 3 * 5)
+            size = max(2, 5 - 3 * progress)
+            self.canvas.rect(x - size / 2, y - size / 2, size, size,
+                             STONE[1], outline=STONE[0])
+
+    def draw(self, effect):
+        style, origin, point = effect.style, effect.origin, effect.target or effect.origin
+        progress = effect.progress
+        aim = heading(origin, point)
+        if style == 'sweep':
+            self.sweep(origin, effect.radius, progress)
+        elif style == 'upgrade':
+            self.upgrade(origin, effect.radius, progress)
+        elif style == 'repair':
+            self.repair(origin, effect.radius, progress)
+        elif style == 'demolish':
+            self.demolish(origin, effect.radius, progress)
+        elif style in ('bear', 'small_bear'):
+            self.enemy_slash(style, point, aim, progress)
+        elif style == 'nailong':
+            self.bite(point, aim, progress)
+        elif style == 'boss':
+            self.stomp(point, effect.radius, progress)
+        elif style == 'stop_wave':
+            radius = effect.radius * (0.12 + 0.88 * progress)
+            outer = SIGNAL[1] if progress < 0.65 else SIGNAL[0]
+            self.ring(origin, radius, outer, height=0.93, turn=progress, width=3)
+            self.ring(origin, radius * 0.82, SIGNAL[2], height=0.93, turn=-progress)
+        elif style == 'stop_hit':
+            self.sparks((point[0], point[1] - 10), progress, SIGNAL, 23, count=6)
+        elif style == 'lake_ripple':
+            self.ring(origin, effect.radius * (0.28 + 0.72 * progress), AQUA[1])
+            self.ring(origin, effect.radius * (0.16 + 0.51 * progress), AQUA[0], turn=0.24)
+        elif style == 'splash':
+            self.splash(point, effect.radius, progress)
+        elif style == 'wall':
+            self.sparks(point, progress, STONE, effect.radius, count=9, turn=0.28)
+            self.diamond(point, aim, 5 * (1 - progress), 12 * (1 - progress),
+                         STONE[1], outline=STONE[0])
+        elif style == 'bark_hit':
+            for side in (-5, 0, 5):
+                self.canvas.line(shift(origin, aim, -4 + 6 * progress, side),
+                                 shift(point, aim, -5 - 7 * progress, side),
+                                 GOLD[2 if progress < 0.65 else 0], width=2)
+            self.sparks(point, progress, GOLD, 19, count=5, turn=0.35)
+        elif style in ('defender_cast', 'niulai_cast', 'egg_cast'):
+            palette, size = {
+                'defender_cast': (BLUE, 10), 'niulai_cast': (SCARLET, 13),
+                'egg_cast': (VIOLET, 16),
+            }[style]
+            self.muzzle(origin, aim, progress, palette, size)
+        elif style == 'egg_hit':
+            self.ring(point, effect.radius * (0.36 + 0.64 * progress), VIOLET[1], width=2)
+            self.sparks(point, progress, VIOLET, max(24, effect.radius + 4), count=10)
+            self.sparks(point, progress, STONE, 22, count=5, turn=0.32)
+        elif style in ('sweep_hit', 'defender_hit', 'niulai', 'niulai_hit'):
+            palette = (GOLD if style == 'sweep_hit' else BLUE if style == 'defender_hit'
+                       else SCARLET)
+            self.diamond(point, aim, 12 * (1 - progress) + 2, 4 * (1 - progress),
+                         palette[2] if progress < 0.45 else palette[1], outline=palette[0])
+            self.sparks(point, progress, palette, 25, turn=0.36)
+
+    def projectile(self, projectile):
+        point = projectile.x, projectile.y
+        aim = heading((0, 0), (projectile.vx, projectile.vy))
+        style = projectile.visual_style
+        dark, mid, light = {'defender': BLUE, 'niulai': SCARLET, 'egg': VIOLET}[style]
+        length = min(projectile.traveled, 34 if style == 'defender' else 29)
+        if length > 2:
+            self.canvas.line(shift(point, aim, -length), point, dark, width=5)
+            self.canvas.line(shift(point, aim, -length * 0.66), point, mid, width=3)
+            self.canvas.line(shift(point, aim, -length * 0.38), point, light, width=1)
+            for index, side in enumerate((-5, 4, -3)):
+                dist = 9 + index * 7
+                if length > dist:
+                    x, y = shift(point, aim, -dist, side)
+                    self.canvas.rect(x - 1, y - 1, 3, 3, mid)
+        if projectile.artwork:
+            self.canvas.sprite(projectile.artwork, projectile.x, projectile.y + 10)
+        else:
+            speed_bolt = style == 'defender'
+            self.diamond(point, aim, 12 if speed_bolt else 9, 4 if speed_bolt else 7,
+                         mid, outline=dark)
+            self.diamond(shift(point, aim, 2), aim, 6, 2 if speed_bolt else 4, light)
+
+    def dash(self, point, target, remaining):
+        aim = heading(point, target)
+        offset = int(remaining * 35) % 5
+        for side, length in ((-8, 17), (0, 24), (8, 14)):
+            tip = shift(point, aim, -13 - offset, side)
+            end = shift(tip, aim, -length)
+            self.canvas.line(tip, end, GOLD[0], width=3)
+            self.canvas.line(tip, shift(tip, aim, -length * 0.67), GOLD[1], width=2)
+
+    def bark(self, x, y, remaining):
+        self.canvas.image('bark', x - 17, y - 55)
+        offset = 6 * (1 - remaining)
+        for side in (-1, 1):
+            for row in range(2):
+                start = (x + side * (18 + offset), y - 46 + row * 7)
+                end = (start[0] + side * (9 - row * 2), start[1] - 4 + row * 7)
+                self.canvas.line(start, end, GOLD[0], width=3)
+                self.canvas.line(start, end, GOLD[2], width=1)

@@ -3,6 +3,16 @@
 from dataclasses import dataclass, field
 from typing import Callable
 
+
+@dataclass
+class AttackPose:
+    dx: float = 0.0
+    dy: float = 0.0
+    lift: float = 0.0
+    duration: float = 0.2
+    age: float = 0.0
+
+
 @dataclass
 class Enemy:
     kind: int
@@ -19,6 +29,7 @@ class Enemy:
     dash_wait: float = 0.0
     dash_left: float = 0.0
     knockback_effect: float = 0.0
+    attack_pose: AttackPose | None = None
 
 
 @dataclass
@@ -32,6 +43,7 @@ class Tower:
     effect: float = 0.0
     locked: bool = False
     stun_targets: list = field(default_factory=list)
+    attack_pose: AttackPose | None = None
 
     @property
     def upgraded(self):
@@ -44,6 +56,28 @@ class Drop:
     y: float
     energy: bool = False
     attracted: bool = False
+    flight_velocity: tuple[float, float] = (0.0, 0.0)
+    flight_time: float = 0.0
+    flight_left: float = 0.0
+    flight_peak: float = 0.0
+
+    @property
+    def lift(self):
+        if self.flight_left <= 0:
+            return 0.0
+        progress = 1 - self.flight_left / self.flight_time
+        return 4 * self.flight_peak * progress * (1 - progress)
+
+    def advance_flight(self, dt):
+        """Advance the scatter motion and return the time available for pickup."""
+        if self.flight_left <= 0:
+            return dt
+        flight_dt = min(dt, self.flight_left)
+        vx, vy = self.flight_velocity
+        self.x += vx * flight_dt
+        self.y += vy * flight_dt
+        self.flight_left -= flight_dt
+        return dt - flight_dt
 
 
 @dataclass
@@ -57,12 +91,17 @@ class DamageNumber:
 
 
 @dataclass
-class Shot:
+class AttackEffect:
+    style: str
     origin: tuple
-    target: tuple
-    color: str
-    remaining: float = 0.12
-    artwork: str | None = None
+    target: tuple | None = None
+    radius: float = 0.0
+    duration: float = 0.26
+    age: float = 0.0
+
+    @property
+    def progress(self):
+        return self.age / self.duration
 
 
 @dataclass
@@ -78,6 +117,13 @@ class Projectile:
     artwork: str | None = 'egg'
     target_type: str = 'enemies'
     color: str = '#78d7ff'
+    traveled: float = 0.0
+
+    @property
+    def visual_style(self):
+        if self.artwork == 'egg':
+            return 'egg'
+        return 'niulai' if self.target_type in ('base', 'player') else 'defender'
 
 
 @dataclass
