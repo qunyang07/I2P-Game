@@ -29,6 +29,7 @@ class PygameCanvas:
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
         self.damage_glow = None
+        self.damage_glow_opacity = None
         self.terrain_mask = None
         self._rebuild_render_art()
 
@@ -122,6 +123,7 @@ class PygameCanvas:
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
         self.damage_glow = None
+        self.damage_glow_opacity = None
         self._rebuild_render_art()
         self.fonts.clear()
         self.portrait_cache.clear()
@@ -131,17 +133,37 @@ class PygameCanvas:
         return self.pg.Surface((width * RENDER_SCALE, height * RENDER_SCALE))
 
     def damage_vignette(self, bounds, strength):
-        left, top, width, height = (int(value * self.scale) for value in bounds)
+        opacity = round(215 * min(1, max(0, strength)))
+        if not opacity:
+            return
+        left, top, width, height = bounds
+        x, y = int(left * self.scale), int(top * self.scale)
+        width = int((left + width) * self.scale) - x
+        height = int((top + height) * self.scale) - y
         if self.damage_glow is None or self.damage_glow.get_size() != (width, height):
+            self.damage_glow = self.pg.Surface((width, height), self.pg.SRCALPHA, 32)
+            self.damage_glow.fill((0, 0, 0, 0))
+            self.damage_glow_opacity = None
+        if opacity != self.damage_glow_opacity:
             depth = min(round(62 * self.scale), min(width, height) // 2)
-            self.damage_glow = self.pg.Surface((width, height), self.pg.SRCALPHA)
+            # Write the final per-pixel alpha instead of mixing it with set_alpha().
             for inset in range(depth):
                 falloff = 1 - inset / depth
-                color = (248, round(26 + 35 * falloff), 48, round(215 * falloff ** 2))
+                color = (248, round(26 + 35 * falloff), 48, round(opacity * falloff ** 2))
                 ring = (inset, inset, width - 2 * inset, height - 2 * inset)
                 self.pg.draw.rect(self.damage_glow, color, ring, 1)
-        self.damage_glow.set_alpha(round(255 * strength))
-        self.screen.blit(self.damage_glow, (left, top))
+            self.damage_glow_opacity = opacity
+        depth = min(round(62 * self.scale), min(width, height) // 2)
+        edges = (
+            (0, 0, width, depth),
+            (0, height - depth, width, depth),
+            (0, depth, depth, height - 2 * depth),
+            (width - depth, depth, depth, height - 2 * depth),
+        )
+        for left, top, edge_width, edge_height in edges:
+            if edge_width and edge_height:
+                self.screen.blit(self.damage_glow, (x + left, y + top),
+                                 (left, top, edge_width, edge_height))
 
     def _rebuild_render_art(self):
         self.art = {}

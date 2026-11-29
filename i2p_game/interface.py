@@ -890,7 +890,7 @@ class Interface:
     def tick(self, dt, movement_keys=None):
         frame_dt = min(dt, 0.05)
         self.focus_flash_elapsed += frame_dt
-        self.base_damage_flash = max(0.0, self.base_damage_flash - frame_dt)
+        self.base_damage_flash = max(0.0, self.base_damage_flash - dt)
         self.update_focus_key_repeat(dt)
         if self.demolition_request is not None:
             return
