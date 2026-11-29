@@ -15,7 +15,7 @@ STONE = ('#34434a', '#839395', '#fff3cd')
 SIGNAL = ('#704724', '#ffab43', '#fff2a7')
 MINT = ('#26584c', '#7ff1b0', '#efffe4')
 
-GROUND_EFFECTS = {'sweep', 'stop_wave', 'lake_ripple'}
+GROUND_EFFECTS = {'sweep', 'stop_wave', 'lake_ripple', 'boss_step'}
 
 
 def posed_position(x, y, pose):
@@ -173,8 +173,6 @@ class CombatEffects:
         x, y = point
         dark, mid, light = GOLD
         color = light if progress < 0.53 else mid
-        self.ring(point, radius * (0.52 + 0.54 * progress), color, height=0.52, width=2)
-        self.ring(point, radius * (0.32 + 0.59 * progress), mid, height=0.52, turn=0.2)
         for index, side in enumerate((-1, 1, 0)):
             cx = x + side * (20 + progress * 13)
             cy = y - 20 - 40 * progress + index * 4
@@ -188,9 +186,6 @@ class CombatEffects:
     def repair(self, point, radius, progress):
         x, y = point
         dark, mid, light = MINT
-        self.ring(point, radius * (0.42 + 0.62 * progress), mid, height=0.60, width=3)
-        self.ring(point, radius * (0.31 + 0.55 * progress), light if progress < 0.65 else dark,
-                  height=0.60, turn=0.19, width=2)
         for index, offset in enumerate((-48, -25, 0, 25, 48)):
             cx = x + offset * (0.82 + 0.25 * progress)
             cy = y - 7 - 48 * progress - 7 * (index % 2)
@@ -219,6 +214,15 @@ class CombatEffects:
         aim = heading(origin, point)
         if style == 'sweep':
             self.sweep(origin, effect.radius, progress)
+        elif style == 'boss_step':
+            x, y = origin
+            for index, side in enumerate((-1.0, -0.50, 0.45, 1.0)):
+                drift = side * effect.radius * (0.2 + progress * 0.8)
+                lift = (5 + index % 2 * 4) * progress
+                size = max(1, round(4 * (1 - progress)))
+                color = '#b4ac76' if progress < 0.45 else '#69725d'
+                self.canvas.rect(x + drift, y - lift + index % 2 * 2,
+                                 size + 1, size, color)
         elif style == 'upgrade':
             self.upgrade(origin, effect.radius, progress)
         elif style == 'repair':
@@ -260,10 +264,9 @@ class CombatEffects:
             }[style]
             self.muzzle(origin, aim, progress, palette, size)
         elif style == 'egg_hit':
-            self.ring(point, effect.radius * (0.36 + 0.64 * progress), VIOLET[1], width=2)
             self.sparks(point, progress, VIOLET, max(24, effect.radius + 4), count=10)
             self.sparks(point, progress, STONE, 22, count=5, turn=0.32)
-        elif style in ('sweep_hit', 'defender_hit', 'niulai', 'niulai_hit'):
+        elif style in ('sweep_hit', 'defender_hit', 'niulai', 'niulai_hit', 'fissure_hit'):
             palette = (GOLD if style == 'sweep_hit' else BLUE if style == 'defender_hit'
                        else SCARLET)
             self.diamond(point, aim, 12 * (1 - progress) + 2, 4 * (1 - progress),
@@ -289,9 +292,12 @@ class CombatEffects:
             self.canvas.sprite(projectile.artwork, projectile.x, projectile.y + 10)
         else:
             speed_bolt = style == 'defender'
-            self.diamond(point, aim, 12 if speed_bolt else 9, 4 if speed_bolt else 7,
+            scale = projectile.radius / 7 if speed_bolt else 1
+            self.diamond(point, aim, (12 if speed_bolt else 9) * scale,
+                         (4 if speed_bolt else 7) * scale,
                          mid, outline=dark)
-            self.diamond(shift(point, aim, 2), aim, 6, 2 if speed_bolt else 4, light)
+            self.diamond(shift(point, aim, 2 * scale), aim, 6 * scale,
+                         (2 if speed_bolt else 4) * scale, light)
 
     def dash(self, point, target, remaining):
         aim = heading(point, target)

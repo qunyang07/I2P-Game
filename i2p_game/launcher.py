@@ -117,6 +117,7 @@ def run_pygame(pygame):
         }
         windows_keys = set()
         window_focused = True
+        pointer_visible = True
         while True:
             dt = clock.tick(60) / 1000
             for event in pygame.event.get():
@@ -153,6 +154,8 @@ def run_pygame(pygame):
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     scale = interface.canvas.display_scale()
                     interface.click(event.pos[0] / scale, event.pos[1] / scale)
+                elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                    interface.release_pointer()
                 elif event.type == pygame.WINDOWFOCUSLOST:
                     window_focused = False
                     interface.focus_lost()
@@ -192,6 +195,10 @@ def run_pygame(pygame):
                 movement_keys.add('s')
             movement_keys.update(current_windows_keys & {'w', 'a', 's', 'd'})
             interface.tick(dt, movement_keys)
+            show_pointer = not window_focused or interface.endless_aim(*interface.pointer) is None
+            if pointer_visible != show_pointer:
+                pointer_visible = show_pointer
+                pygame.mouse.set_visible(pointer_visible)
             interface.draw()
             interface.canvas.present()
             pygame.display.flip()
@@ -214,6 +221,7 @@ def run_tkinter():
     root.bind('<FocusOut>', lambda event: interface.focus_lost())
     root.bind('<FocusIn>', lambda event: interface.focus_gained())
     widget.bind('<Button-1>', lambda event: interface.click(event.x, event.y))
+    widget.bind('<ButtonRelease-1>', lambda event: interface.release_pointer())
     widget.bind('<Motion>', lambda event: setattr(interface, 'pointer', (event.x, event.y)))
     widget.bind('<Leave>', lambda event: setattr(interface, 'pointer', (-1, -1)))
     previous = perf_counter()

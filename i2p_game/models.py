@@ -30,6 +30,11 @@ class Enemy:
     dash_left: float = 0.0
     knockback_effect: float = 0.0
     attack_pose: AttackPose | None = None
+    walking: bool = False
+    walk_distance: float = 0.0
+    facing_right: bool = False
+    player_egg_wait: float = 0.0
+    stun_recovery: float = 0.0
 
 
 @dataclass
@@ -51,6 +56,16 @@ class Tower:
 
 
 @dataclass
+class LakeFrog:
+    x: float
+    y: float
+    damage: int
+    max_hp: float = 20.0
+    hp: float = 20.0
+    age: float = 0.0
+
+
+@dataclass
 class Drop:
     x: float
     y: float
@@ -60,6 +75,7 @@ class Drop:
     flight_time: float = 0.0
     flight_left: float = 0.0
     flight_peak: float = 0.0
+    ground_age: float = 0.0
 
     @property
     def lift(self):

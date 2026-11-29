@@ -3,23 +3,44 @@
 import random
 from math import cos, hypot, sin, tau
 
+from . import endless
+
+from .boss_attacks import (
+    BossCombatState, CRACK_COOLDOWN, CRACK_FIRST_DELAY, CRACK_GROUND_OFFSET, CRACK_INTERRUPT_DELAY,
+    CRACK_TRIGGER_RANGE, ORBIT_EGG_RADIUS, ORBIT_WALL_COOLDOWN,
+    circle_touches_paths, crack_span, make_crack_wave, orbit_positions,
+)
+from .boss_walk import STEP_DISTANCE
 from .config import (
     ALL_PADS, BASE, BASE_RADIUS, BLUE, BOSS_ENTRANCE, BOSS_KIND, BOSS_PHASE_COUNT,
     BOSS_PHASE_SPEED_MULTIPLIERS,
     BOSS_WAVE, DEFENSES, DOG_EFFECT_DURATION, DOG_KNOCKBACK_DISTANCE,
     DOG_KNOCKBACK_EFFECT_DURATION, DROP_ATTRACT_RANGE, DROP_ATTRACT_SPEED,
     DROP_BURST_DISTANCE, DROP_BURST_HEIGHT, DROP_BURST_TIME,
-    DROP_COLLECT_RANGE,
+    DROP_COLLECT_RANGE, DROP_DESPAWN_AFTER,
     EGG_PROJECTILE_SPEED, ENEMY_KINDS, ENTRANCES,
     FIELD, HARD_PAD_COSTS, HARD_SPAWN_INTERVALS, HARD_WAVES, MAX_BASE_HP,
     NIULAI_PROJECTILE_COLOR,
     PADS, PLAYER_MELEE_COOLDOWN,
     PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RANGED_INTERVAL,
     PLAYER_RANGED_RANGE, REPAIR_COST, REPAIR_HP, SPAWN_INTERVALS,
-    STARTING_PLAYER_HP, UPGRADE_COSTS, WAVES,
+    STARTING_PLAYER_HP, UPGRADES, WAVES,
+)
+from .endless_upgrades import (
+    ENDLESS_UPGRADES, MIN_PLAYER_MELEE_COOLDOWN, PERK_LEVEL,
+    PLAYER_ORBIT_EGG_RADIUS, PLAYER_ORBIT_HIT_INTERVAL,
+    PLAYER_ORBIT_SPEED, egg_volley_count, extra_levels, player_orbit_points,
+    projectile_volley, steak_loot_range, tower_damage, tower_interval, tower_reach,
+    tower_upgrade_cost, wall_taunt_range,
 )
 from .geometry import distance
-from .models import AttackEffect, AttackPose, DamageNumber, Drop, Enemy, Projectile, Tower
+from .models import AttackEffect, AttackPose, DamageNumber, Drop, Enemy, LakeFrog, Projectile, Tower
+
+
+LAKE_FROG_SPEED = 205
+LAKE_FROG_HEALTH_DECAY = 4
+LAKE_FROG_RADIUS = 9
+LAKE_FROG_BLAST_RADIUS = 39
 
 
 class Game:
@@ -27,49 +48,103 @@ class Game:
         self.reset()
         self.phase = 'title'
 
-    def reset(self, difficulty='normal'):
-        self.difficulty = difficulty
+    def reset(self, difficulty='normal', *, mode='standard'):
+        self.mode = mode
+        survival = mode == 'endless'
+        self.difficulty = difficulty = 'normal' if survival else difficulty
+        self.field = endless.FIELD if survival else FIELD
+        self.base = BASE
+        self.pads = endless.PADS if survival else ALL_PADS
+        self.entrances = endless.ENTRANCES if survival else ENTRANCES
+        self.endless_ready = survival
+        self.endless_cleared = 0
+        self.night_event = False
+        self.next_night_event = False
+        self.endless_boss_states = {}
         self.waves = HARD_WAVES if difficulty == 'hard' else WAVES
         self.spawn_intervals = HARD_SPAWN_INTERVALS if difficulty == 'hard' else SPAWN_INTERVALS
         self.phase = 'combat'
         self.wave = 0
-        self.spawned = 0
         self.rng = random.Random()
         self.damage_rng = random.Random()
         self.drop_rng = random.Random()
-        self.wave_queue = list(self.waves[self.wave])
-        self.rng.shuffle(self.wave_queue)
-        self.route_queue = list(ENTRANCES)
-        self.rng.shuffle(self.route_queue)
-        self.spawn_wait = 0.75
+        self.upgrade_rng = random.Random()
+        self.night_rng = random.Random()
+        self.queue_wave()
         self.boss_spawned = False
         self.boss_encounters = 0
         self.boss_preparation = False
         self.boss_phase = 0
+        self.reset_boss_attacks()
         self.player_x, self.player_y = 425.0, 467.0
         self.player_hp = self.max_player_hp = STARTING_PLAYER_HP
         self.base_hp = MAX_BASE_HP
         self.player_speed, self.damage = 240, 24
+        self.player_melee_range = PLAYER_MELEE_RANGE
+        self.player_melee_cooldown = PLAYER_MELEE_COOLDOWN
+        self.player_facing_right = False
+        self.player_walking = False
+        self.player_walk_distance = 0.0
+        self.player_ranged_rate = 1 / PLAYER_RANGED_INTERVAL
+        self.player_pickup_range = DROP_ATTRACT_RANGE
+        self.player_shot_count = 1
+        self.player_shot_radius = 7
+        self.player_orbit_count = 0
+        self.player_orbit_angle = 0.0
         self.attack_wait = self.hurt_wait = 0.0
         self.melee_wait = self.melee_flash = 0.0
         self.parts = self.energy = self.kills = self.xp = 0
         self.level, self.next_xp = 1, 100
+        self.upgrade_choices = ()
         self.elapsed = 0.0
         self.selected_pad = 0
         self.enemies = []
+        self.lake_frogs = []
         self.projectiles = []
         self.drops = []
         self.damage_numbers = []
         self.attack_effects = []
         self.player_attack_pose = None
-        self.towers = [None] * len(ALL_PADS)
-        self.unlocked_pads = [True] * len(PADS) + [difficulty != 'hard'] * len(HARD_PAD_COSTS)
+        self.towers = [None] * len(self.pads)
+        self.unlocked_pads = [
+            self.pad_unlock_cost(index) is None for index in range(len(self.pads))
+        ]
         self.notice = ('', '')
         self.notice_left = 0.0
         self.loss_reason = ('', '')
         self.tutorial_active = False
         self.tutorial_moved = False
         self.tutorial_hit = False
+        if survival:
+            self.phase = 'prepare'
+            self.parts, self.energy = 18, 8
+            self.message('先建造防禦塔，再開始第 1 波', 'Build defenses, then start wave 1')
+
+    @property
+    def wave_total(self):
+        return len(self.wave_queue)
+
+    @property
+    def enemies_remaining(self):
+        return self.wave_total - self.spawned + sum(enemy.hp > 0 for enemy in self.enemies)
+
+    def pad_unlock_cost(self, index):
+        if self.mode == 'endless' and endless.INNER_PAD_COUNT <= index < len(self.pads):
+            return endless.PAD_COSTS[index - endless.INNER_PAD_COUNT]
+        if self.difficulty == 'hard' and len(PADS) <= index < len(self.pads):
+            return HARD_PAD_COSTS[index - len(PADS)]
+        return None
+
+    def queue_wave(self):
+        if self.mode == 'endless':
+            self.wave_queue = endless.make_wave(self.wave, self.rng)
+        else:
+            self.wave_queue = list(self.waves[self.wave])
+            self.rng.shuffle(self.wave_queue)
+        self.route_queue = list(self.entrances)
+        self.rng.shuffle(self.route_queue)
+        self.spawned = 0
+        self.spawn_wait = 0.75
 
     def begin_tutorial(self):
         """Set up a safe, hands-on practice round before the real game."""
@@ -90,6 +165,7 @@ class Game:
         if self.phase != 'prepare':
             return
         self.clear_dog_effects()
+        self.reset_boss_attacks()
         self.attack_effects = [
             effect for effect in self.attack_effects
             if effect.style in ('repair', 'upgrade', 'demolish')
@@ -105,14 +181,13 @@ class Game:
             self.notice_left = 0.0
             self.spawn_boss()
             return
-        if self.wave + 1 < len(self.waves):
-            self.wave += 1
-            self.spawned = 0
-            self.wave_queue = list(self.waves[self.wave])
-            self.rng.shuffle(self.wave_queue)
-            self.route_queue = list(ENTRANCES)
-            self.rng.shuffle(self.route_queue)
-            self.spawn_wait = 0.75
+        if self.mode == 'endless' or self.wave + 1 < len(self.waves):
+            if not self.endless_ready:
+                self.wave += 1
+                self.queue_wave()
+            self.endless_ready = False
+            self.night_event = self.next_night_event
+            self.next_night_event = False
             self.boss_spawned = False
             self.boss_preparation = False
             self.boss_phase = 0
@@ -145,7 +220,7 @@ class Game:
         if self.spend((REPAIR_COST, 0)):
             restored = min(REPAIR_HP, MAX_BASE_HP - self.base_hp)
             self.base_hp += restored
-            self.add_attack_effect('repair', BASE, radius=BASE_RADIUS, duration=0.90)
+            self.add_attack_effect('repair', self.base, radius=BASE_RADIUS, duration=0.90)
             self.message(f'禮堂耐久 +{restored}', f'Auditorium +{restored} HP')
 
     def build(self, kind):
@@ -165,13 +240,12 @@ class Game:
             self.message(f'已建造{defense.name[0]}', f'{defense.name[1]} built')
 
     def unlock_pad(self, index):
-        if (self.phase != 'prepare' or self.difficulty != 'hard'
-                or index < len(PADS) or index >= len(ALL_PADS)):
+        cost = self.pad_unlock_cost(index)
+        if self.phase != 'prepare' or cost is None:
             return
         if self.unlocked_pads[index]:
             self.message('這個建造點已解鎖', 'This pad is already unlocked')
             return
-        cost = HARD_PAD_COSTS[index - len(PADS)]
         if self.spend(cost):
             self.unlocked_pads[index] = True
             self.selected_pad = index
@@ -183,15 +257,19 @@ class Game:
         tower = self.towers[self.selected_pad]
         if tower is None:
             self.message('請先在這裡建造防禦設施', 'Build a defense on this pad first')
-        elif tower.upgrade_level >= 3:
+            return
+        endless_mode = self.mode == 'endless'
+        cost = tower_upgrade_cost(tower.upgrade_level, endless_mode)
+        if cost is None:
             self.message('這個設施已達最高等級', 'This defense is fully upgraded')
-        elif self.spend(UPGRADE_COSTS[tower.upgrade_level - 1]):
+        elif self.spend(cost):
             tower.upgrade_level += 1
             if DEFENSES[tower.kind].mode == 'wall':
-                tower.max_hp += 44 if tower.upgrade_level == 2 else 60
+                tower.max_hp += (44 if tower.upgrade_level == 2 else
+                                 60 + 8 * extra_levels(tower.upgrade_level, endless_mode))
                 tower.hp = tower.max_hp
             tower.attack_pose = AttackPose(lift=9, duration=0.38)
-            self.add_attack_effect('upgrade', ALL_PADS[self.selected_pad],
+            self.add_attack_effect('upgrade', self.pads[self.selected_pad],
                                    radius=34, duration=0.78)
             self.message('設施效果已提升', 'Defense upgraded')
 
@@ -200,7 +278,10 @@ class Game:
         if tower is None:
             return 0, 0
         parts, energy = DEFENSES[tower.kind].cost
-        for upgrade_parts, upgrade_energy in UPGRADE_COSTS[:tower.upgrade_level - 1]:
+        endless_mode = self.mode == 'endless'
+        levels = tower.upgrade_level if endless_mode else min(3, tower.upgrade_level)
+        for level in range(1, levels):
+            upgrade_parts, upgrade_energy = tower_upgrade_cost(level, endless_mode)
             parts += upgrade_parts
             energy += upgrade_energy
         return parts // 2, energy // 2
@@ -216,38 +297,55 @@ class Game:
         self.towers[pad_index] = None
         self.parts += parts
         self.energy += energy
-        self.add_attack_effect('demolish', ALL_PADS[pad_index], radius=38, duration=0.59)
+        self.add_attack_effect('demolish', self.pads[pad_index], radius=38, duration=0.59)
         name_zh, name_en = DEFENSES[tower.kind].name
         self.message(f'已拆除{name_zh}，返還 {parts} 零件和 {energy} 能量',
                      f'{name_en} dismantled. Refunded {parts} parts and {energy} energy.')
         return True
 
+    def offer_upgrades(self):
+        pool = UPGRADES + ENDLESS_UPGRADES if self.mode == 'endless' else UPGRADES
+        if self.player_melee_cooldown <= MIN_PLAYER_MELEE_COOLDOWN:
+            pool = tuple(upgrade for upgrade in pool if upgrade.stat != 'player_melee_cooldown')
+        self.upgrade_choices = tuple(self.upgrade_rng.sample(pool, 3))
+        self.phase = 'upgrade'
+
     def choose_upgrade(self, choice):
-        if self.phase != 'upgrade' or choice not in (0, 1, 2):
-            return
+        if self.phase != 'upgrade' or not 0 <= choice < len(self.upgrade_choices):
+            return False
+        upgrade = self.upgrade_choices[choice]
         self.xp -= self.next_xp
         self.level += 1
         self.next_xp = 100 + (self.level - 1) * 60
-        if choice == 0:
-            self.damage += 8
-        elif choice == 1:
-            self.max_player_hp += 25
-            self.player_hp += 25
+        new_value = getattr(self, upgrade.stat) + upgrade.amount
+        if upgrade.stat == 'player_melee_cooldown':
+            new_value = max(MIN_PLAYER_MELEE_COOLDOWN, round(new_value, 2))
+            self.melee_wait = min(self.melee_wait, new_value)
+        setattr(self, upgrade.stat, new_value)
+        if upgrade.stat == 'max_player_hp':
+            self.player_hp += upgrade.amount
+        elif upgrade.stat == 'player_ranged_rate':
+            self.attack_wait = min(self.attack_wait, 1 / self.player_ranged_rate)
+        if self.xp >= self.next_xp:
+            self.offer_upgrades()
         else:
-            self.player_speed += 30
-        if self.xp < self.next_xp:
-            self.phase = 'prepare' if self.boss_preparation else 'combat'
+            self.upgrade_choices = ()
+            return_to_prep = self.boss_preparation or (
+                self.mode == 'endless' and self.endless_cleared == self.wave + 1
+            )
+            self.phase = 'prepare' if return_to_prep else 'combat'
             self.clear_dog_effects()
+        return True
 
     def manual_attack(self):
         """Damage every enemy in the defender's circular melee radius."""
         if self.phase != 'combat' or self.melee_wait > 0:
             return False
-        self.melee_wait = PLAYER_MELEE_COOLDOWN
+        self.melee_wait = self.player_melee_cooldown
         self.melee_flash = PLAYER_MELEE_FLASH_DURATION
         origin = (self.player_x, self.player_y)
         self.player_attack_pose = AttackPose(lift=9, duration=0.24)
-        self.add_attack_effect('sweep', origin, radius=PLAYER_MELEE_RANGE, duration=0.30)
+        self.add_attack_effect('sweep', origin, radius=self.player_melee_range, duration=0.30)
         damage = self.damage + 16
         hit_count = 0
         for enemy in self.enemies:
@@ -255,7 +353,7 @@ class Game:
                 continue
             dx, dy = enemy.x - self.player_x, enemy.y - self.player_y
             gap = hypot(dx, dy)
-            if gap > PLAYER_MELEE_RANGE + ENEMY_KINDS[enemy.kind].radius:
+            if gap > self.player_melee_range + ENEMY_KINDS[enemy.kind].radius:
                 continue
             self.show_damage_number(
                 enemy.x, enemy.y, min(enemy.hp, damage)
@@ -300,18 +398,36 @@ class Game:
             self.damage_numbers.append(DamageNumber(x, y, int(amount), color))
 
     def move_player(self, dx, dy, dt):
+        old_x, old_y = self.player_x, self.player_y
         length = hypot(dx, dy)
         if length:
             if self.tutorial_active:
                 self.tutorial_moved = True
             self.player_x += self.player_speed * dx / length * dt
             self.player_y += self.player_speed * dy / length * dt
-        left, top, width, height = FIELD
+        left, top, width, height = self.field
         self.player_x = max(left + 18, min(left + width - 18, self.player_x))
         self.player_y = max(top + 18, min(top + height - 18, self.player_y))
+        moved_x = self.player_x - old_x
+        traveled = hypot(moved_x, self.player_y - old_y)
+        self.player_walking = traveled > 0.001
+        if self.player_walking:
+            self.player_walk_distance += traveled
+            if abs(moved_x) > 0.001:
+                self.player_facing_right = moved_x > 0
+        else:
+            self.player_walk_distance = 0.0
 
     def collect_drops(self, dt):
         pickup_speed = max(DROP_ATTRACT_SPEED, self.player_speed + 120)
+        loot_helpers = []
+        if self.mode == 'endless':
+            for index, tower in enumerate(self.towers):
+                if (tower is not None and not tower.locked and self.unlocked_pads[index]
+                        and DEFENSES[tower.kind].mode == 'dog'):
+                    radius = steak_loot_range(tower.upgrade_level)
+                    if radius:
+                        loot_helpers.append((*self.pads[index], radius))
         remaining = []
         for drop in self.drops:
             pickup_dt = drop.advance_flight(dt)
@@ -321,7 +437,15 @@ class Game:
             travel = pickup_speed * pickup_dt
             dx, dy = self.player_x - drop.x, self.player_y - drop.y
             gap = hypot(dx, dy)
-            if not drop.attracted and gap > DROP_ATTRACT_RANGE:
+            if not drop.attracted and gap > self.player_pickup_range and any(
+                distance(drop.x, drop.y, x, y) <= radius for x, y, radius in loot_helpers
+            ):
+                drop.attracted = True
+            if not drop.attracted and gap > self.player_pickup_range:
+                if not self.tutorial_active:
+                    drop.ground_age += pickup_dt
+                    if drop.ground_age >= DROP_DESPAWN_AFTER:
+                        continue
                 remaining.append(drop)
                 continue
             if gap <= DROP_COLLECT_RANGE + travel:
@@ -336,25 +460,61 @@ class Game:
                 remaining.append(drop)
         self.drops = remaining
 
+    def player_orbit_positions(self):
+        return player_orbit_points(
+            self.player_x, self.player_y, self.player_orbit_angle, self.player_orbit_count,
+        )
+
+    def update_player_orbit(self, dt):
+        if not self.player_orbit_count:
+            return
+        self.player_orbit_angle = (self.player_orbit_angle + PLAYER_ORBIT_SPEED * dt) % tau
+        if self.phase != 'combat' or not self.enemies:
+            return
+        eggs = self.player_orbit_positions()
+        damage = 12 + self.damage // 3
+        for enemy in self.enemies:
+            enemy.player_egg_wait = max(0.0, enemy.player_egg_wait - dt)
+            if enemy.hp <= 0 or enemy.player_egg_wait > 0:
+                continue
+            reach = PLAYER_ORBIT_EGG_RADIUS + ENEMY_KINDS[enemy.kind].radius
+            for egg_x, egg_y in eggs:
+                if distance(enemy.x, enemy.y, egg_x, egg_y) <= reach:
+                    self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, damage))
+                    self.add_attack_effect('defender_hit', (egg_x, egg_y),
+                                           (enemy.x, enemy.y), duration=0.19)
+                    enemy.hp -= damage
+                    enemy.player_egg_wait = PLAYER_ORBIT_HIT_INTERVAL
+                    break
+
     def spawn_enemy(self):
         kind_index = self.wave_queue[self.spawned]
         kind = ENEMY_KINDS[kind_index]
         x, y = self.route_queue[self.spawned % len(self.route_queue)]
-        hard_hp = 1.35 if self.difficulty == 'hard' else 1.0
-        hp = round((kind.hp + 6 * self.wave) * hard_hp)
+        if self.mode == 'endless':
+            if kind_index == BOSS_KIND:
+                self.spawn_endless_boss()
+                self.spawned += 1
+                return
+            hp_scale = endless.NIGHT_HP_MULTIPLIER if self.night_event else 1
+            hp = round(kind.hp * endless.enemy_hp_scale(self.wave) * hp_scale)
+        else:
+            hard_hp = 1.35 if self.difficulty == 'hard' else 1.0
+            hp = round((kind.hp + 6 * self.wave) * hard_hp)
         self.enemies.append(Enemy(kind_index, x, y, hp, hp, dash_wait=kind.dash_interval))
         self.spawned += 1
 
     def spawn_boss(self):
         kind = ENEMY_KINDS[BOSS_KIND]
         x, _ = BOSS_ENTRANCE
-        top = FIELD[1] + kind.radius
-        bottom = FIELD[1] + FIELD[3] - kind.radius
+        top = self.field[1] + kind.radius
+        bottom = self.field[1] + self.field[3] - kind.radius
         y = self.rng.uniform(top, bottom)
         hp = kind.hp + 120 * self.wave
         if self.difficulty == 'hard':
             hp = round(hp * (1.35 if self.boss_encounters == 0 else 1.7))
         self.boss_phase = 0
+        self.reset_boss_attacks()
         self.boss_preparation = False
         self.enemies.append(Enemy(BOSS_KIND, x, y, hp, hp))
         self.boss_spawned = True
@@ -369,12 +529,46 @@ class Game:
         else:
             self.message('最終 Boss 出現！', 'The final boss has arrived!')
 
+    def new_endless_boss(self, state):
+        x, y = endless.BOSS_ENTRANCES[state.entrance_index]
+        hp = endless.boss_hp(self.wave, state.phase)
+        if self.night_event:
+            hp = round(hp * endless.NIGHT_HP_MULTIPLIER)
+        boss = Enemy(BOSS_KIND, x, y, hp, hp)
+        self.endless_boss_states[id(boss)] = state
+        return boss
+
+    def spawn_endless_boss(self):
+        entrance = self.boss_encounters % len(endless.BOSS_ENTRANCES)
+        self.enemies.append(self.new_endless_boss(BossCombatState(entrance_index=entrance)))
+        self.boss_encounters += 1
+        self.message('Boss 已從外圍進場！', 'A boss has entered from the edge!')
+
+    def advance_endless_boss_phases(self):
+        for index, enemy in enumerate(self.enemies):
+            if enemy.kind != BOSS_KIND or enemy.hp > 0:
+                continue
+            state = self.endless_boss_states.pop(id(enemy), None)
+            if state is None or state.phase + 1 >= BOSS_PHASE_COUNT:
+                continue
+            entrance = (state.entrance_index + 1) % len(endless.BOSS_ENTRANCES)
+            phase = state.phase + 1
+            self.enemies[index] = self.new_endless_boss(BossCombatState(
+                phase=phase, entrance_index=entrance, crack_wait=CRACK_FIRST_DELAY + entrance * 0.35
+            ))
+            self.message(f'Boss 第 {phase + 1} 階段從另一側進場！',
+                         f'A phase {phase + 1} boss has returned from another edge!')
+
     def advance_boss_phase(self):
         """Respawn a defeated boss phase from alternating field edges."""
+        if self.mode == 'endless':
+            self.advance_endless_boss_phases()
+            return
         locked_count = 0
         for index, enemy in enumerate(self.enemies):
             if enemy.kind != BOSS_KIND or enemy.hp > 0:
                 continue
+            self.reset_boss_attacks()
             if self.boss_phase + 1 >= BOSS_PHASE_COUNT:
                 for tower in self.towers:
                     if tower:
@@ -393,10 +587,10 @@ class Game:
 
             self.boss_phase += 1
             entrance_index = 1 if self.boss_phase % 2 else 0
-            x, _ = ENTRANCES[entrance_index]
+            x, _ = self.entrances[entrance_index]
             kind = ENEMY_KINDS[BOSS_KIND]
-            top = FIELD[1] + kind.radius
-            bottom = FIELD[1] + FIELD[3] - kind.radius
+            top = self.field[1] + kind.radius
+            bottom = self.field[1] + self.field[3] - kind.radius
             y = self.rng.uniform(top, bottom)
             hp = kind.hp + 120 * self.wave
             if self.difficulty == 'hard':
@@ -415,6 +609,125 @@ class Game:
                 )
             return
 
+    def reset_boss_attacks(self):
+        self.standard_boss_state = BossCombatState()
+        self.endless_boss_states.clear()
+
+    def boss_state(self, enemy):
+        if self.mode == 'endless':
+            return self.endless_boss_states.get(id(enemy))
+        return self.standard_boss_state
+
+    def boss_phase_for(self, enemy):
+        if self.mode != 'endless':
+            return self.boss_phase
+        state = self.boss_state(enemy)
+        return state.phase if state is not None else 0
+
+    def crack_wave_for(self, enemy):
+        state = self.boss_state(enemy)
+        return state.crack_wave if state is not None else None
+
+    def active_crack_waves(self):
+        states = (self.endless_boss_states.values() if self.mode == 'endless'
+                  else (self.standard_boss_state,))
+        return (state.crack_wave for state in states if state.crack_wave is not None)
+
+    def orbiting_eggs(self, enemy):
+        if enemy.kind == BOSS_KIND and enemy.hp > 0 and self.boss_phase_for(enemy) == 1:
+            return orbit_positions(enemy.x, enemy.y, self.boss_state(enemy).orbit_age)
+        return ()
+
+    def boss_attack_walls(self):
+        for index, tower in enumerate(self.towers):
+            if (tower is not None and not tower.locked and self.unlocked_pads[index]
+                    and DEFENSES[tower.kind].mode == 'wall'):
+                yield index, self.pads[index]
+
+    def scaled_enemy_damage(self, damage):
+        if self.mode == 'endless':
+            return round(damage * endless.enemy_damage_scale(self.wave))
+        return round(damage * (1.25 if self.difficulty == 'hard' else 1))
+
+    def hurt_player_with_boss_attack(self, damage, source, effect):
+        if self.hurt_wait > 0 or self.player_hp <= 0:
+            return False
+        point = (self.player_x, self.player_y)
+        damage = min(self.player_hp, self.scaled_enemy_damage(damage))
+        self.show_damage_number(*point, damage, '#ff2020')
+        self.player_hp -= damage
+        self.hurt_wait = 0.62
+        self.add_attack_effect(effect, source, point,
+                               radius=12 if effect == 'egg_hit' else 0, duration=0.24)
+        return True
+
+    def update_boss_orbit(self, boss, state, dt):
+        if boss.stunned > 0:
+            return
+        state.orbit_age += dt
+        for x, y, _angle in self.orbiting_eggs(boss):
+            if distance(x, y, self.player_x, self.player_y) <= ORBIT_EGG_RADIUS + 13:
+                self.hurt_player_with_boss_attack(11, (x, y), 'egg_hit')
+            for index, (wall_x, wall_y) in self.boss_attack_walls():
+                if state.orbit_age < state.orbit_wall_hits.get(index, 0.0):
+                    continue
+                if distance(x, y, wall_x, wall_y) <= ORBIT_EGG_RADIUS + 23:
+                    state.orbit_wall_hits[index] = state.orbit_age + ORBIT_WALL_COOLDOWN
+                    self.damage_wall(index, self.scaled_enemy_damage(9), (x, y))
+
+    def update_boss_crack(self, boss, state, dt):
+        state.crack_wait = max(0.0, state.crack_wait - dt)
+        wave = state.crack_wave
+        if wave is None:
+            if (boss.stunned <= 0 and state.crack_wait == 0
+                    and distance(boss.x, boss.y, self.player_x, self.player_y)
+                    <= CRACK_TRIGGER_RANGE):
+                state.crack_wave = make_crack_wave(
+                    (boss.x, boss.y + CRACK_GROUND_OFFSET), (self.player_x, self.player_y)
+                )
+                state.crack_wait = CRACK_COOLDOWN
+                boss.facing_right = state.crack_wave.facing_right
+                boss.attack_pose = None
+                boss.walking = False
+            return
+
+        charging = wave.warning_progress is not None
+        if charging:
+            moved = distance(boss.x, boss.y + CRACK_GROUND_OFFSET, *wave.origin)
+            if boss.stunned > 0 or moved > 8:
+                state.crack_wave = None
+                state.crack_wait = CRACK_INTERRUPT_DELAY
+                return
+        old_trail = wave.trail_start
+        wave.age += dt
+        if wave.warning_progress is not None:
+            return
+        if wave.fade_progress >= 1:
+            state.crack_wave = None
+            return
+
+        spans = tuple(crack_span(path, old_trail, wave.front_progress) for path in wave.paths)
+        if not wave.hit_player and circle_touches_paths(
+            self.player_x, self.player_y, wave.half_width + 12, spans
+        ):
+            wave.hit_player = self.hurt_player_with_boss_attack(22, wave.origin, 'fissure_hit')
+        for index, (x, y) in self.boss_attack_walls():
+            if index not in wave.hit_walls and circle_touches_paths(
+                x, y, wave.half_width + 23, spans
+            ):
+                wave.hit_walls.add(index)
+                self.damage_wall(index, self.scaled_enemy_damage(18), wave.origin)
+
+    def update_boss_attacks(self, dt):
+        for boss in self.enemies:
+            if boss.kind != BOSS_KIND or boss.hp <= 0:
+                continue
+            phase = self.boss_phase_for(boss)
+            if phase == 1:
+                self.update_boss_orbit(boss, self.boss_state(boss), dt)
+            elif phase == 2:
+                self.update_boss_crack(boss, self.boss_state(boss), dt)
+
     def wall_on_route(self, enemy, kind, dx, dy, length):
         """Return the first wall intersecting an enemy's straight route to base."""
         squared_length = dx * dx + dy * dy
@@ -428,7 +741,7 @@ class Game:
                 continue
             if tower is None or tower.locked or DEFENSES[tower.kind].mode != 'wall':
                 continue
-            wall_x, wall_y = ALL_PADS[index]
+            wall_x, wall_y = self.pads[index]
             projection = (
                 (wall_x - enemy.x) * dx + (wall_y - enemy.y) * dy
             ) / squared_length
@@ -442,12 +755,46 @@ class Game:
             nearest = (index, max(0.0, projection * length - blocking_radius))
         return nearest
 
+    def taunting_wall(self, enemy, kind):
+        nearest = None
+        nearest_gap = float('inf')
+        for index, (x, y) in self.boss_attack_walls():
+            reach = wall_taunt_range(self.towers[index].upgrade_level)
+            if reach <= 0:
+                continue
+            dx, dy = x - enemy.x, y - enemy.y
+            length = hypot(dx, dy)
+            if length <= reach + kind.radius and length < nearest_gap:
+                nearest = index, dx, dy, length
+                nearest_gap = length
+        return nearest
+
+    def approach_wall(self, enemy, kind, index, dx, dy, length, remaining, dt):
+        if remaining > 0.01:
+            travel = min(remaining, self.enemy_speed(enemy, kind) * dt)
+            self.move_enemy(enemy, dx, dy, length, travel)
+            return
+        enemy.wall_wait -= dt
+        if enemy.wall_wait <= 0 and self.towers[index] is not None:
+            enemy.wall_wait = max(0.45, kind.attack_interval * (
+                0.8 if self.difficulty == 'hard' else 1
+            ))
+            self.enemy_strike(enemy, self.pads[index], 18)
+            self.damage_wall(index, self.scaled_enemy_damage(kind.base_damage), (enemy.x, enemy.y))
+
     def enemy_speed(self, enemy, kind):
-        speed = kind.speed * (1 + 0.08 * self.wave)
-        if self.difficulty == 'hard':
-            speed *= 1.2
+        if self.mode == 'endless':
+            speed = kind.speed * endless.enemy_speed_scale(self.wave)
+            if self.night_event:
+                speed *= endless.NIGHT_SPEED_MULTIPLIER
+            if kind.boss:
+                speed *= 1.75
+        else:
+            speed = kind.speed * (1 + 0.08 * self.wave)
+            if self.difficulty == 'hard':
+                speed *= 1.2
         if kind.boss:
-            phase_index = min(self.boss_phase, len(BOSS_PHASE_SPEED_MULTIPLIERS) - 1)
+            phase_index = self.boss_phase_for(enemy)
             speed *= BOSS_PHASE_SPEED_MULTIPLIERS[phase_index]
         if enemy.slowed:
             speed *= 0.54
@@ -473,7 +820,7 @@ class Game:
 
     def damage_wall(self, index, damage, source):
         tower = self.towers[index]
-        pad = ALL_PADS[index]
+        pad = self.pads[index]
         self.show_damage_number(*pad, min(tower.hp, damage), '#ffaaa6')
         tower.hp = max(0, tower.hp - damage)
         tower.attack_pose = self.pose_toward(pad, source, -5, 3)
@@ -482,9 +829,27 @@ class Game:
         if tower.hp == 0:
             self.towers[index] = None
 
+    def move_enemy(self, enemy, dx, dy, length, travel):
+        enemy.x += dx * travel / length
+        enemy.y += dy * travel / length
+        if enemy.kind != BOSS_KIND or travel <= 0:
+            return
+        enemy.walking = True
+        if dx:
+            enemy.facing_right = dx > 0
+        previous_step = int(enemy.walk_distance / STEP_DISTANCE)
+        enemy.walk_distance += travel
+        step = int(enemy.walk_distance / STEP_DISTANCE)
+        if step != previous_step:
+            foot_x = enemy.x + (18 if step % 2 else 7) * (-1 if enemy.facing_right else 1)
+            self.add_attack_effect('boss_step', (foot_x, enemy.y + 24),
+                                   radius=14, duration=0.28)
+
     def move_enemies(self, dt):
         for enemy in self.enemies:
             kind = ENEMY_KINDS[enemy.kind]
+            enemy.walking = False
+            enemy.stun_recovery = max(0.0, enemy.stun_recovery - dt)
             enemy.slowed = max(0.0, enemy.slowed - dt)
             enemy.dash_wait = max(0.0, enemy.dash_wait - dt)
             enemy.dash_left = max(0.0, enemy.dash_left - dt)
@@ -499,6 +864,17 @@ class Game:
             if enemy.stunned > 0:
                 enemy.stunned = max(0.0, enemy.stunned - dt)
                 continue
+            wave = self.crack_wave_for(enemy) if kind.boss else None
+            if wave is not None and wave.warning_progress is not None:
+                continue
+
+            if self.mode == 'endless':
+                taunt = self.taunting_wall(enemy, kind)
+                if taunt is not None:
+                    index, dx, dy, length = taunt
+                    gap = length - kind.radius - 24
+                    self.approach_wall(enemy, kind, index, dx, dy, length, gap, dt)
+                    continue
 
             if kind.targets_player:
                 dx, dy = self.player_x - enemy.x, self.player_y - enemy.y
@@ -507,12 +883,11 @@ class Game:
                 if length > attack_distance:
                     speed = self.enemy_speed(enemy, kind)
                     travel = min(length - attack_distance, speed * dt)
-                    enemy.x += dx * travel / length
-                    enemy.y += dy * travel / length
+                    self.move_enemy(enemy, dx, dy, length, travel)
                 else:
                     enemy.base_wait -= dt
                     if enemy.base_wait <= 0 and self.hurt_wait <= 0:
-                        damage = round(kind.player_damage * (1.25 if self.difficulty == 'hard' else 1))
+                        damage = self.scaled_enemy_damage(kind.player_damage)
                         self.enemy_strike(enemy, (self.player_x, self.player_y), 5)
                         self.show_damage_number(
                             self.player_x, self.player_y,
@@ -523,7 +898,7 @@ class Game:
                         enemy.base_wait = kind.attack_interval * (0.8 if self.difficulty == 'hard' else 1)
                 continue
 
-            dx, dy = BASE[0] - enemy.x, BASE[1] - enemy.y
+            dx, dy = self.base[0] - enemy.x, self.base[1] - enemy.y
             length = hypot(dx, dy)
             if length <= 0:
                 continue
@@ -533,52 +908,38 @@ class Game:
             room_to_base = max(0.0, length - target_distance)
             if wall is not None and wall[1] < room_to_base:
                 wall_index, distance_to_wall = wall
-                if distance_to_wall <= 0.01:
-                    enemy.wall_wait -= dt
-                    if enemy.wall_wait <= 0:
-                        tower = self.towers[wall_index]
-                        if tower is not None:
-                            damage = round(kind.base_damage * (1.25 if self.difficulty == 'hard' else 1))
-                            self.enemy_strike(enemy, ALL_PADS[wall_index], 18)
-                            self.damage_wall(wall_index, damage, (enemy.x, enemy.y))
-                            enemy.wall_wait = max(0.45, kind.attack_interval * (0.8 if self.difficulty == 'hard' else 1))
-                else:
-                    speed = self.enemy_speed(enemy, kind)
-                    travel = min(distance_to_wall, speed * dt)
-                    enemy.x += dx * travel / length
-                    enemy.y += dy * travel / length
+                self.approach_wall(enemy, kind, wall_index, dx, dy, length, distance_to_wall, dt)
             elif room_to_base > 0.01:
                 speed = self.enemy_speed(enemy, kind)
                 travel = min(room_to_base, speed * dt)
-                enemy.x += dx * travel / length
-                enemy.y += dy * travel / length
+                self.move_enemy(enemy, dx, dy, length, travel)
             else:
                 enemy.base_wait -= dt
                 if enemy.base_wait <= 0:
                     enemy.base_wait = kind.attack_interval * (0.8 if self.difficulty == 'hard' else 1)
                     if kind.ranged:
                         origin = (enemy.x, enemy.y)
-                        enemy.attack_pose = self.pose_toward(origin, BASE, -7, 4, 0.23)
-                        self.add_attack_effect('niulai_cast', origin, BASE, duration=0.25)
-                        dx, dy = BASE[0] - enemy.x, BASE[1] - enemy.y
+                        enemy.attack_pose = self.pose_toward(origin, self.base, -7, 4, 0.23)
+                        self.add_attack_effect('niulai_cast', origin, self.base, duration=0.25)
+                        dx, dy = self.base[0] - enemy.x, self.base[1] - enemy.y
                         length = max(1.0, hypot(dx, dy))
                         self.projectiles.append(Projectile(
                             enemy.x, enemy.y, dx / length * 350, dy / length * 350,
-                            round(kind.base_damage * (1.25 if self.difficulty == 'hard' else 1)),
+                            self.scaled_enemy_damage(kind.base_damage),
                             0, 0, radius=7, artwork=None, target_type='base',
                             color=NIULAI_PROJECTILE_COLOR,
                         ))
                     else:
-                        damage = round(kind.base_damage * (1.25 if self.difficulty == 'hard' else 1))
-                        self.enemy_strike(enemy, BASE, BASE_RADIUS - 4)
+                        damage = self.scaled_enemy_damage(kind.base_damage)
+                        self.enemy_strike(enemy, self.base, BASE_RADIUS - 4)
                         self.show_damage_number(
-                            *BASE, min(self.base_hp, damage), '#ff2020'
+                            *self.base, min(self.base_hp, damage), '#ff2020'
                         )
                         self.base_hp = max(0, self.base_hp - damage)
 
             if (enemy.stunned <= 0 and self.hurt_wait <= 0
                     and distance(enemy.x, enemy.y, self.player_x, self.player_y) < kind.radius + 13):
-                damage = round(kind.player_damage * (1.25 if self.difficulty == 'hard' else 1))
+                damage = self.scaled_enemy_damage(kind.player_damage)
                 self.enemy_strike(enemy, (self.player_x, self.player_y), 5)
                 self.show_damage_number(
                     self.player_x, self.player_y,
@@ -599,29 +960,41 @@ class Game:
                 nearest_gap, nearest = gap, enemy
         return nearest
 
+    def fire_player(self, aim):
+        if self.phase != 'combat' or self.attack_wait > 0:
+            return False
+        origin = self.player_x, self.player_y
+        dx, dy = aim[0] - origin[0], aim[1] - origin[1]
+        length = hypot(dx, dy)
+        if self.mode == 'endless' and length < 0.001:
+            return False
+        length = max(1.0, length) if self.mode != 'endless' else length
+        if self.melee_flash <= 0:
+            self.player_attack_pose = self.pose_toward(origin, aim, -5, 3, 0.17)
+        self.add_attack_effect('defender_cast', origin, aim, duration=0.17)
+        for vx, vy in projectile_volley(
+            dx / length * 600, dy / length * 600, self.player_shot_count,
+        ):
+            self.projectiles.append(Projectile(
+                *origin, vx, vy, self.damage, 0, 0,
+                radius=self.player_shot_radius, artwork=None,
+                target_type='enemies', color=BLUE,
+            ))
+        self.attack_wait = 1 / self.player_ranged_rate
+        return True
+
     def attack(self, dt):
-        self.attack_wait -= dt
-        if self.attack_wait <= 0:
+        self.attack_wait = max(0.0, self.attack_wait - dt)
+        endless_mode = self.mode == 'endless'
+        if not endless_mode and self.attack_wait == 0:
             target = self.nearest_target_at(
                 self.player_x, self.player_y, PLAYER_RANGED_RANGE,
                 include_enemy_radius=True,
             )
             if target is not None:
-                origin = (self.player_x, self.player_y)
-                aim = (target.x, target.y)
-                dx, dy = target.x - self.player_x, target.y - self.player_y
-                length = max(1.0, hypot(dx, dy))
-                if self.melee_flash <= 0:
-                    self.player_attack_pose = self.pose_toward(origin, aim, -5, 3, 0.17)
-                self.add_attack_effect('defender_cast', origin, aim, duration=0.17)
-                self.projectiles.append(Projectile(
-                    self.player_x, self.player_y, dx / length * 600, dy / length * 600,
-                    self.damage, 0, 0, radius=7, artwork=None,
-                    target_type='enemies', color=BLUE,
-                ))
-                self.attack_wait = PLAYER_RANGED_INTERVAL
+                self.fire_player((target.x, target.y))
 
-        for index, (pad, tower) in enumerate(zip(ALL_PADS, self.towers)):
+        for index, (pad, tower) in enumerate(zip(self.pads, self.towers)):
             if tower is None or tower.locked or not self.unlocked_pads[index]:
                 continue
             defense = DEFENSES[tower.kind]
@@ -632,7 +1005,9 @@ class Game:
                 continue
 
             level = tower.upgrade_level
-            reach = defense.reach + (22 if level >= 2 else 0) + (18 if level >= 3 else 0)
+            extra = extra_levels(level, endless_mode)
+            reach = tower_reach(defense, level, endless_mode)
+            cooldown = tower_interval(defense.interval, level, endless_mode)
             if defense.mode == 'dog':
                 targets = [
                     enemy for enemy in self.enemies
@@ -643,9 +1018,10 @@ class Game:
                 if not targets:
                     continue
 
-                damage = (defense.damage * 2 if level >= 3 else
-                          defense.damage * 3 // 2 if level == 2 else defense.damage)
-                knockback = DOG_KNOCKBACK_DISTANCE + (6 if level >= 2 else 0) + (6 if level >= 3 else 0)
+                damage = tower_damage(defense.damage, level, endless_mode)
+                bonus_knockback = round(42 * extra / (extra + 13))
+                knockback = (DOG_KNOCKBACK_DISTANCE + 6 * (level >= 2)
+                             + 6 * (level >= 3) + bonus_knockback)
                 tower.attack_pose = AttackPose(lift=7, duration=0.25)
                 for enemy in targets:
                     impact = (enemy.x, enemy.y)
@@ -659,19 +1035,19 @@ class Game:
                     dx, dy = enemy.x - pad[0], enemy.y - pad[1]
                     length = hypot(dx, dy)
                     if length < 1:
-                        dx, dy = enemy.x - BASE[0], enemy.y - BASE[1]
+                        dx, dy = enemy.x - self.base[0], enemy.y - self.base[1]
                         length = hypot(dx, dy)
                     if length < 1:
                         dx, dy, length = 0, -1, 1
                     enemy_radius = ENEMY_KINDS[enemy.kind].radius
-                    min_x, max_x = FIELD[0] + enemy_radius, FIELD[0] + FIELD[2] - enemy_radius
-                    min_y, max_y = FIELD[1] + enemy_radius, FIELD[1] + FIELD[3] - enemy_radius
+                    min_x, max_x = self.field[0] + enemy_radius, self.field[0] + self.field[2] - enemy_radius
+                    min_y, max_y = self.field[1] + enemy_radius, self.field[1] + self.field[3] - enemy_radius
                     enemy.x = min(max_x, max(min_x, enemy.x + dx / length * enemy_knockback))
                     enemy.y = min(max_y, max(min_y, enemy.y + dy / length * enemy_knockback))
                     self.add_attack_effect('bark_hit', impact, (enemy.x, enemy.y),
                                            duration=0.27)
 
-                tower.wait = defense.interval * (0.8 if level == 2 else 0.65 if level >= 3 else 1)
+                tower.wait = cooldown
                 tower.wait_total = tower.wait
                 tower.effect = DOG_EFFECT_DURATION
                 continue
@@ -680,20 +1056,26 @@ class Game:
                 targets = [
                     enemy for enemy in self.enemies
                     if enemy.hp > 0 and distance(*pad, enemy.x, enemy.y) <= reach
+                    and (not endless_mode or enemy.stun_recovery == 0)
                 ]
                 if not targets:
                     continue
-                duration = defense.stun_duration + (0.7 if level >= 2 else 0) + (0.8 if level >= 3 else 0)
+                duration = defense.stun_duration + 0.7 * (level >= 2) + 0.8 * (level >= 3) + 0.12 * extra
                 tower.attack_pose = AttackPose(lift=3, duration=0.24)
                 self.add_attack_effect('stop_wave', pad, radius=reach, duration=0.40)
                 for enemy in targets:
                     self.add_attack_effect('stop_hit', pad, (enemy.x, enemy.y),
                                            duration=0.30)
-                    if duration >= enemy.stunned:
-                        enemy.stunned = duration
-                        enemy.stun_duration = duration
+                    applied = duration
+                    if endless_mode:
+                        boss = ENEMY_KINDS[enemy.kind].boss
+                        applied = min(applied, 1.8 if boss else 4.4)
+                        enemy.stun_recovery = applied + (1.0 if boss else 0.55)
+                    if applied >= enemy.stunned:
+                        enemy.stunned = applied
+                        enemy.stun_duration = applied
                         enemy.stun_elapsed = 0.0
-                tower.wait = defense.interval * (0.8 if level == 2 else 0.65 if level >= 3 else 1)
+                tower.wait = cooldown
                 tower.wait_total = tower.wait
                 for enemy in targets:
                     if not any(target is enemy for target in tower.stun_targets):
@@ -715,15 +1097,16 @@ class Game:
                     vy = dy / length * EGG_PROJECTILE_SPEED
                 else:
                     vx = vy = 0.0
-                damage = (defense.damage * 2 if level >= 3 else
-                          defense.damage * 3 // 2 if level == 2 else defense.damage)
-                splash = defense.splash_radius + (12 if level >= 2 else 0) + (10 if level >= 3 else 0)
+                damage = tower_damage(defense.damage, level, endless_mode)
+                splash = defense.splash_radius + 12 * (level >= 2) + 10 * (level >= 3) + 3 * extra
                 tower.attack_pose = self.pose_toward(pad, (target.x, target.y), -8, 5, 0.25)
                 self.add_attack_effect('egg_cast', pad, (target.x, target.y), duration=0.23)
-                self.projectiles.append(Projectile(
-                    pad[0], pad[1], vx, vy, damage, damage // 2, splash,
-                ))
-                tower.wait = defense.interval * (0.8 if level == 2 else 0.65 if level >= 3 else 1)
+                count = egg_volley_count(level) if endless_mode else 1
+                for shot_x, shot_y in projectile_volley(vx, vy, count):
+                    self.projectiles.append(Projectile(
+                        *pad, shot_x, shot_y, damage, damage // 2, splash,
+                    ))
+                tower.wait = cooldown
                 tower.wait_total = tower.wait
                 continue
 
@@ -737,7 +1120,9 @@ class Game:
                 else:
                     self.show_damage_number(target.x, target.y, target.hp)
                     target.hp = 0
-                tower.wait = defense.interval * (0.8 if level == 2 else 0.65 if level >= 3 else 1)
+                if endless_mode and level >= PERK_LEVEL:
+                    self.lake_frogs.append(LakeFrog(*pad, damage=22 + 3 * (level - PERK_LEVEL)))
+                tower.wait = cooldown
                 tower.wait_total = tower.wait
                 tower.effect = 0.5
                 self.add_attack_effect('lake_ripple', pad, radius=34, duration=0.42)
@@ -745,13 +1130,43 @@ class Game:
                                        radius=26, duration=0.46)
                 continue
 
-            damage = (defense.damage * 2 if level >= 3 else
-                      defense.damage * 3 // 2 if level == 2 else defense.damage)
+            damage = tower_damage(defense.damage, level, endless_mode)
             self.show_damage_number(target.x, target.y, min(target.hp, damage))
             target.hp -= damage
             self.add_attack_effect('defender_hit', pad, (target.x, target.y))
-            tower.wait = defense.interval * (0.8 if level == 2 else 0.65 if level >= 3 else 1)
+            tower.wait = cooldown
             tower.wait_total = tower.wait
+
+    def update_lake_frogs(self, dt):
+        remaining = []
+        for frog in self.lake_frogs:
+            travel = LAKE_FROG_SPEED * min(dt, frog.hp / LAKE_FROG_HEALTH_DECAY)
+            frog.age += dt
+            frog.hp -= LAKE_FROG_HEALTH_DECAY * dt
+            target = self.nearest_target_at(frog.x, frog.y, float('inf'))
+            if target is not None:
+                dx, dy = target.x - frog.x, target.y - frog.y
+                gap = hypot(dx, dy)
+                contact = LAKE_FROG_RADIUS + ENEMY_KINDS[target.kind].radius
+                step = min(travel, max(0, gap - contact))
+                if gap > 0:
+                    frog.x += dx * step / gap
+                    frog.y += dy * step / gap
+                if gap <= travel + contact:
+                    self.explode_lake_frog(frog)
+                    continue
+            if frog.hp > 0:
+                remaining.append(frog)
+        self.lake_frogs = remaining
+
+    def explode_lake_frog(self, frog):
+        for enemy in self.enemies:
+            reach = LAKE_FROG_BLAST_RADIUS + ENEMY_KINDS[enemy.kind].radius
+            if enemy.hp > 0 and distance(frog.x, frog.y, enemy.x, enemy.y) <= reach:
+                self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, frog.damage))
+                enemy.hp -= frog.damage
+        self.add_attack_effect('splash', (frog.x, frog.y),
+                               radius=LAKE_FROG_BLAST_RADIUS, duration=0.44)
 
     def projectile_impact(self, projectile, point, source):
         style = projectile.visual_style
@@ -764,6 +1179,7 @@ class Game:
     def update_projectiles(self, dt):
         """Move straight shots and apply damage only when their path collides."""
         remaining = []
+        orbit_eggs = self.player_orbit_positions()
         for projectile in self.projectiles:
             start_x, start_y = projectile.x, projectile.y
             end_x = start_x + projectile.vx * dt
@@ -784,18 +1200,34 @@ class Game:
                 px, py = point_at(t)
                 return t, distance(px, py, cx, cy) <= radius + projectile.radius
 
+            intercept_t = 2.0
+            if projectile.target_type in ('base', 'player'):
+                for egg_x, egg_y in orbit_eggs:
+                    t, hit = segment_hit(egg_x, egg_y, PLAYER_ORBIT_EGG_RADIUS)
+                    if hit:
+                        intercept_t = min(intercept_t, t)
+
+            def intercepted_before(limit):
+                if intercept_t > 1 or intercept_t > limit:
+                    return False
+                point = point_at(intercept_t)
+                self.add_attack_effect('defender_hit', cue_origin, point, duration=0.21)
+                return True
+
             if projectile.target_type == 'base':
-                base_t, base_hit = segment_hit(*BASE, BASE_RADIUS)
+                base_t, base_hit = segment_hit(*self.base, BASE_RADIUS)
                 first_wall = None
                 first_wall_t = 2.0
                 for index, tower in enumerate(self.towers):
                     if (tower is None or tower.locked or not self.unlocked_pads[index]
                             or DEFENSES[tower.kind].mode != 'wall'):
                         continue
-                    wall_x, wall_y = ALL_PADS[index]
+                    wall_x, wall_y = self.pads[index]
                     wall_t, wall_hit = segment_hit(wall_x, wall_y, 24)
                     if wall_hit and wall_t < first_wall_t:
                         first_wall, first_wall_t = index, wall_t
+                if intercepted_before(min(first_wall_t, base_t if base_hit else 2.0)):
+                    continue
                 if first_wall is not None and (not base_hit or first_wall_t < base_t):
                     self.projectile_impact(projectile, point_at(first_wall_t), cue_origin)
                     self.damage_wall(first_wall, projectile.damage, cue_origin)
@@ -803,12 +1235,14 @@ class Game:
                 if base_hit:
                     self.projectile_impact(projectile, point_at(base_t), cue_origin)
                     self.show_damage_number(
-                        *BASE, min(self.base_hp, projectile.damage), '#ff2020'
+                        *self.base, min(self.base_hp, projectile.damage), '#ff2020'
                     )
                     self.base_hp = max(0, self.base_hp - projectile.damage)
                     continue
             elif projectile.target_type == 'player':
                 t, hit = segment_hit(self.player_x, self.player_y, 16)
+                if intercepted_before(t if hit else 2.0):
+                    continue
                 if hit:
                     self.projectile_impact(projectile, point_at(t), cue_origin)
                     if self.hurt_wait <= 0:
@@ -850,7 +1284,7 @@ class Game:
 
             projectile.x, projectile.y = end_x, end_y
             projectile.traveled += hypot(dx, dy)
-            field_left, field_top, field_width, field_height = FIELD
+            field_left, field_top, field_width, field_height = self.field
             if (field_left + projectile.radius <= end_x <= field_left + field_width - projectile.radius
                     and field_top + projectile.radius <= end_y <= field_top + field_height - projectile.radius):
                 remaining.append(projectile)
@@ -859,7 +1293,7 @@ class Game:
 
     def scatter_drops(self, x, y, energy_flags):
         """Send one enemy's rewards in separate directions within the field."""
-        left, top, width, height = FIELD
+        left, top, width, height = self.field
         margin = 12
         min_x, max_x = left + margin, left + width - margin
         min_y, max_y = top + margin, top + height - margin
@@ -893,13 +1327,16 @@ class Game:
             if hard:
                 xp_gain = round(xp_gain * 1.5)
             self.xp += xp_gain
-            has_energy = (
-                hard or self.tutorial_active or self.kills % 2 == 0
-                or ENEMY_KINDS[enemy.kind].boss
-            )
-            rewards = (False, False) if hard else (False,)
-            if has_energy:
-                rewards += (True,)
+            boss = ENEMY_KINDS[enemy.kind].boss
+            if self.mode == 'endless' and boss:
+                parts, energy = (16, 8) if self.night_event else (12, 6)
+            else:
+                parts = 2 if hard else 1
+                energy = int(hard or self.tutorial_active or self.kills % 2 == 0 or boss)
+                if self.night_event:
+                    parts += 1
+                    energy += 1
+            rewards = (False,) * parts + (True,) * energy
             self.scatter_drops(enemy.x, enemy.y, rewards)
         self.enemies = survivors
         living_stunned = {id(enemy) for enemy in survivors if enemy.stunned > 0}
@@ -913,6 +1350,18 @@ class Game:
             tower.effect = max(
                 (enemy.stunned for enemy in tower.stun_targets), default=0.0
             )
+
+    def finish_endless_wave(self):
+        self.endless_cleared = self.wave + 1
+        self.next_night_event = not self.night_event and self.night_rng.random() < endless.NIGHT_CHANCE
+        self.phase = 'prepare'
+        self.lake_frogs.clear()
+        self.parts += 3 + self.endless_cleared // 4
+        self.energy += 1 + self.endless_cleared // 8
+        self.player_hp = min(self.max_player_hp, self.player_hp + round(self.max_player_hp * 0.15))
+        self.clear_dog_effects()
+        self.message('波次已清除，可拾取資源或整備',
+                     'Wave cleared. Gather supplies or prepare the defenses.')
 
     def update(self, dt, dx, dy, time_scale=1.0):
         """Advance all movement, attacks, and cooldowns on scaled game time."""
@@ -938,6 +1387,7 @@ class Game:
             self.collect_drops(dt)
             return
         if self.phase == 'prepare':
+            self.update_player_orbit(dt)
             self.collect_drops(dt)
             self.update_projectiles(dt)
             return
@@ -945,12 +1395,26 @@ class Game:
         self.elapsed += dt
         self.hurt_wait = max(0.0, self.hurt_wait - dt)
         self.spawn_wait -= dt
-        if self.spawn_wait <= 0 and self.spawned < len(self.waves[self.wave]):
-            self.spawn_enemy()
-            interval = self.spawn_intervals[self.wave]
-            self.spawn_wait = interval * self.rng.uniform(0.85, 1.15)
+        if self.spawn_wait <= 0 and self.spawned < self.wave_total:
+            if self.mode == 'endless':
+                kind = self.wave_queue[self.spawned]
+                if kind == BOSS_KIND:
+                    ready = self.wave + 1 >= endless.FIRST_MIXED_BOSS_WAVE or not self.enemies
+                else:
+                    ready = sum(enemy.kind != BOSS_KIND for enemy in self.enemies) < (
+                        endless.concurrent_regular_limit(self.wave)
+                    )
+                interval = endless.spawn_interval(self.wave)
+            else:
+                ready = True
+                interval = self.spawn_intervals[self.wave]
+            if ready:
+                self.spawn_enemy()
+                self.spawn_wait = interval * self.rng.uniform(0.85, 1.15)
 
         self.move_enemies(dt)
+        self.update_boss_attacks(dt)
+        self.update_player_orbit(dt)
         if self.player_hp == 0 or self.base_hp == 0:
             self.phase = 'loss'
             self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (
@@ -958,10 +1422,25 @@ class Game:
             return
 
         self.attack(dt)
+        if self.lake_frogs:
+            self.update_lake_frogs(dt)
         self.update_projectiles(dt)
         self.advance_boss_phase()
         self.remove_defeated()
         self.collect_drops(dt)
+
+        if self.mode == 'endless':
+            if self.player_hp == 0 or self.base_hp == 0:
+                self.phase = 'loss'
+                self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (
+                    '守衛的生命已歸零', 'The defender fell'
+                )
+                return
+            if self.spawned == self.wave_total and not self.enemies:
+                self.finish_endless_wave()
+            if self.xp >= self.next_xp:
+                self.offer_upgrades()
+            return
 
         # Pause after boss-gate waves so the player can prepare for the boss.
         boss_due = (
@@ -977,7 +1456,7 @@ class Game:
                          f'Wave {self.wave + 1} cleared. Prepare for the boss.')
 
         if self.xp >= self.next_xp:
-            self.phase = 'upgrade'
+            self.offer_upgrades()
         elif self.boss_preparation:
             self.phase = 'prepare'
         elif self.spawned == len(self.waves[self.wave]) and not self.enemies:

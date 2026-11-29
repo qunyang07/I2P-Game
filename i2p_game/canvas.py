@@ -2,8 +2,14 @@
 
 from pathlib import Path
 from collections import deque
+from contextlib import contextmanager, nullcontext
+from itertools import groupby
 from .artwork import ARTWORK_FILES, SPRITE_SIZES
+from .boss_club import club_position, rotate_pixels, snap_angle, split_club
+from . import defender_walk
+from .boss_walk import hip_row, leg_strips, motion
 from .config import HEIGHT, RENDER_SCALE, WIDTH
+from .endless_terrain import foreground_mask
 
 
 class PygameCanvas:
@@ -23,6 +29,7 @@ class PygameCanvas:
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
         self.damage_glow = None
+        self.terrain_mask = None
         self._rebuild_render_art()
 
         self.font_file = (
@@ -92,6 +99,19 @@ class PygameCanvas:
     def clear(self, color):
         self.screen.fill(color)
 
+    @contextmanager
+    def world_clip(self, bounds):
+        previous = self.screen.get_clip()
+        left, top, width, height = bounds
+        x, y = int(left * self.scale), int(top * self.scale)
+        clip = self.pg.Rect(x, y, int((left + width) * self.scale) - x,
+                            int((top + height) * self.scale) - y)
+        self.screen.set_clip(previous.clip(clip))
+        try:
+            yield
+        finally:
+            self.screen.set_clip(previous)
+
     def present(self):
         """Downsample the 2x-window-resolution frame into the display."""
         self.pg.transform.smoothscale(self.screen, self.display.get_size(), self.display)
@@ -125,7 +145,12 @@ class PygameCanvas:
 
     def _rebuild_render_art(self):
         self.art = {}
+        self.terrain_layers = {}
         self.art_content_heights = {}
+        self.boss_walk_art = {}
+        self.defender_walk_art = {}
+        self.boss_club_parts = None
+        self.boss_club_art = {}
         for name, source in self.source_art.items():
             width, height = SPRITE_SIZES[name]
             target_width = round(width * self.scale)
@@ -156,6 +181,20 @@ class PygameCanvas:
 
     def image(self, name, x, y):
         self.screen.blit(self.art[name], (int(x * self.scale), int(y * self.scale)))
+
+    def terrain_details(self, name, x, y):
+        if name not in self.terrain_layers:
+            if self.terrain_mask is None:
+                day = self.source_art['field1']
+                width, height = day.get_size()
+                opacity = foreground_mask(self.pg.image.tobytes(day, 'RGB'), width, height)
+                rgba = bytearray(b'\xff') * (4 * width * height)
+                rgba[3::4] = opacity
+                self.terrain_mask = self.pg.image.frombytes(bytes(rgba), (width, height), 'RGBA')
+            layer = self.source_art[name].copy()
+            layer.blit(self.terrain_mask, (0, 0), special_flags=self.pg.BLEND_RGBA_MULT)
+            self.terrain_layers[name] = self.pg.transform.scale(layer, self.art[name].get_size())
+        self.screen.blit(self.terrain_layers[name], (int(x * self.scale), int(y * self.scale)))
 
     def portrait(self, name, x, y, size):
         key = name, size
@@ -189,6 +228,86 @@ class PygameCanvas:
         self.image(name, x - width / self.scale / 2, top)
         return foot_y - self.art_content_heights[name]
 
+    def defender_sprite(self, x, foot_y, frame, facing_right):
+        source = self.art['defender']
+        width, height = source.get_size()
+        key = frame, facing_right
+        if key not in self.defender_walk_art:
+            art = source
+            if frame is not None:
+                bounds = source.get_bounding_rect()
+                art = self.pg.Surface((width, height + round(3 * self.scale)), self.pg.SRCALPHA)
+                art.blit(source, (0, 0), (0, 0, width, defender_walk.hip_row(bounds)))
+                for sx, sy, span, dx, dy, rows in defender_walk.leg_strips(bounds, frame, self.scale):
+                    for offset in range(rows):
+                        art.blit(source, (dx, dy + offset), (sx, sy, span, 1))
+            if facing_right:
+                art = self.pg.transform.flip(art, True, False)
+            self.defender_walk_art[key] = art
+        if frame is not None:
+            foot_y -= defender_walk.bob(frame)
+        self.screen.blit(self.defender_walk_art[key], (
+            int(x * self.scale - width / 2), int(foot_y * self.scale - height),
+        ))
+        return foot_y - self.art_content_heights['defender']
+
+    def boss_sprite(self, x, foot_y, frame, facing_right, club_angle: float | None = None):
+        if club_angle is not None:
+            self._swinging_boss(x, foot_y, facing_right, club_angle)
+            return foot_y - self.art_content_heights['boss']
+        source = self.art['boss']
+        width, height = source.get_size()
+        key = frame, facing_right
+        if key not in self.boss_walk_art:
+            art = source
+            if frame is not None:
+                bounds = source.get_bounding_rect()
+                art = self.pg.Surface((width, height + round(3 * self.scale)), self.pg.SRCALPHA)
+                art.blit(source, (0, 0), (0, 0, width, hip_row(bounds)))
+                for sx, sy, span, dx, dy, rows in leg_strips(bounds, frame, self.scale):
+                    for offset in range(rows):
+                        art.blit(source, (dx, dy + offset), (sx, sy, span, 1))
+            if facing_right:
+                art = self.pg.transform.flip(art, True, False)
+            self.boss_walk_art[key] = art
+        sway, lift = motion(frame) if frame is not None else (0, 0)
+        x += -sway if facing_right else sway
+        foot_y -= lift
+        self.screen.blit(self.boss_walk_art[key], (
+            int(x * self.scale - width / 2), int(foot_y * self.scale - height),
+        ))
+        return foot_y - self.art_content_heights['boss']
+
+    def _swinging_boss(self, x, foot_y, facing_right, angle):
+        source = self.art['boss']
+        width, height = source.get_size()
+        if self.boss_club_parts is None:
+            cut = split_club(source.get_bounding_rect())
+            left, top, club_width, club_height = cut.bounds
+            body = source.copy()
+            club = self.pg.Surface((club_width, club_height), self.pg.SRCALPHA)
+            for row, right in enumerate(cut.row_ends):
+                region = (left, top + row, right - left, 1)
+                club.blit(source, (0, row), region)
+                body.fill((0, 0, 0, 0), region)
+            self.boss_club_parts = cut, club, (body, self.pg.transform.flip(body, True, False))
+
+        cut, club, bodies = self.boss_club_parts
+        angle = snap_angle(angle)
+        key = angle, facing_right
+        if key not in self.boss_club_art:
+            art = self.pg.transform.rotate(club, angle)
+            dx, dy = club_position(cut, angle, *art.get_size())
+            if facing_right:
+                art = self.pg.transform.flip(art, True, False)
+                dx = width - dx - art.get_width()
+            self.boss_club_art[key] = art, dx, dy
+        art, dx, dy = self.boss_club_art[key]
+        left = int(x * self.scale - width / 2)
+        top = int(foot_y * self.scale - height)
+        self.screen.blit(bodies[int(facing_right)], (left, top))
+        self.screen.blit(art, (left + dx, top + dy))
+
     def rect(self, x, y, width, height, color, outline=None, line_width=1):
         bounds = self.pg.Rect(int(x * self.scale), int(y * self.scale),
                               int(width * self.scale), int(height * self.scale))
@@ -198,6 +317,13 @@ class PygameCanvas:
                 self.screen, outline, bounds,
                 max(1, round(line_width * self.scale)),
             )
+
+    def translucent_rect(self, x, y, width, height, color, opacity):
+        size = max(1, round(width * self.scale)), max(1, round(height * self.scale))
+        overlay = self.pg.Surface(size, self.pg.SRCALPHA)
+        rgb = self.pg.Color(color)
+        overlay.fill((rgb.r, rgb.g, rgb.b, opacity))
+        self.screen.blit(overlay, (int(x * self.scale), int(y * self.scale)))
 
     def circle(self, x, y, radius, color, outline=None, width=1):
         center = int(x * self.scale), int(y * self.scale)
@@ -251,6 +377,13 @@ class TkCanvas:
             if (art.width(), art.height()) != size:
                 self.art[name] = self._resize_photo(art, *size)
         self.portrait_cache = {}
+        self.terrain_layers = {}
+        self.terrain_mask = None
+        self.boss_walk_art = {}
+        self.defender_walk_art = {}
+        self.boss_bounds = None
+        self.boss_club_parts = None
+        self.boss_club_art = {}
         available = set(families)
         preferred = ('Microsoft JhengHei UI', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans CJK TC', 'WenQuanYi Zen Hei')
         self.family = next((name for name in preferred if name in available), None)
@@ -261,6 +394,10 @@ class TkCanvas:
     def clear(self, color):
         self.canvas.delete('all')
         self.canvas.configure(background=color)
+
+    def world_clip(self, bounds):
+        # Interface covers the area outside the viewport before drawing the HUD.
+        return nullcontext()
 
     def damage_vignette(self, bounds, strength):
         # Stippled bands approximate the translucent falloff on Tk's canvas.
@@ -279,6 +416,30 @@ class TkCanvas:
 
     def image(self, name, x, y):
         self.canvas.create_image(x, y, image=self.art[name], anchor='nw')
+
+    def terrain_details(self, name, x, y):
+        if name not in self.terrain_layers:
+            source = self.art[name]
+            width, height = source.width(), source.height()
+            if self.terrain_mask is None:
+                day = self.art['field1']
+                rgb = bytes(value for py in range(height) for px in range(width)
+                            for value in day.get(px, py))
+                self.terrain_mask = foreground_mask(rgb, width, height)
+            art = self._new_photo(width, height)
+            for row in range(height):
+                offset = row * width
+                stop = offset + width
+                start = self.terrain_mask.find(b'\xff', offset, stop)
+                while start != -1:
+                    end = self.terrain_mask.find(b'\x00', start, stop)
+                    end = stop if end == -1 else end
+                    art.tk.call(str(art), 'copy', str(source), '-from',
+                                start - offset, row, end - offset, row + 1,
+                                '-to', start - offset, row)
+                    start = self.terrain_mask.find(b'\xff', end, stop)
+            self.terrain_layers[name] = art
+        self.canvas.create_image(x, y, image=self.terrain_layers[name], anchor='nw')
 
     def _resize_photo(self, source, width, height):
         from tkinter import PhotoImage
@@ -329,8 +490,124 @@ class TkCanvas:
         self.image(name, x - art.width() / 2, top)
         return top
 
+    def defender_sprite(self, x, foot_y, frame, facing_right):
+        source = self.art['defender']
+        width, height = source.width(), source.height()
+        key = frame, facing_right
+        if key not in self.defender_walk_art:
+            art = source
+            if frame is not None:
+                bounds = (0, 0, width, height)
+                art = self._new_photo(width, height + 3)
+                art.tk.call(str(art), 'copy', str(source), '-from',
+                            0, 0, width, defender_walk.hip_row(bounds))
+                for sx, sy, span, dx, dy, rows in defender_walk.leg_strips(bounds, frame, 1):
+                    for offset in range(rows):
+                        art.tk.call(str(art), 'copy', str(source),
+                                    '-from', sx, sy, sx + span, sy + 1, '-to', dx, dy + offset)
+            if facing_right:
+                art = art.subsample(-1, 1)
+            self.defender_walk_art[key] = art
+        top = foot_y - height - (defender_walk.bob(frame) if frame is not None else 0)
+        self.canvas.create_image(x - width / 2, top, image=self.defender_walk_art[key], anchor='nw')
+        return top
+
+    def _boss_content_bounds(self, source):
+        if self.boss_bounds is None:
+            width, height = source.width(), source.height()
+            left, top, right, bottom = width, height, 0, 0
+            for y in range(height):
+                for x in range(width):
+                    if not source.transparency_get(x, y):
+                        left, top = min(left, x), min(top, y)
+                        right, bottom = max(right, x + 1), max(bottom, y + 1)
+            self.boss_bounds = (left, top, right - left, bottom - top)
+        return self.boss_bounds
+
+    def boss_sprite(self, x, foot_y, frame, facing_right, club_angle: float | None = None):
+        if club_angle is not None:
+            return self._swinging_boss(x, foot_y, facing_right, club_angle)
+        source = self.art['boss']
+        width, height = source.width(), source.height()
+        key = frame, facing_right
+        if key not in self.boss_walk_art:
+            art = source
+            if frame is not None:
+                bounds = self._boss_content_bounds(source)
+                art = self._new_photo(width, height + 3)
+                art.tk.call(str(art), 'copy', str(source),
+                            '-from', 0, 0, width, hip_row(bounds), '-to', 0, 0)
+                for sx, sy, span, dx, dy, rows in leg_strips(bounds, frame, 1):
+                    for offset in range(rows):
+                        art.tk.call(str(art), 'copy', str(source),
+                                    '-from', sx, sy, sx + span, sy + 1,
+                                    '-to', dx, dy + offset)
+            if facing_right:
+                art = art.subsample(-1, 1)
+            self.boss_walk_art[key] = art
+        sway, lift = motion(frame) if frame is not None else (0, 0)
+        x += -sway if facing_right else sway
+        top = foot_y - lift - height
+        self.canvas.create_image(x - width / 2, top, image=self.boss_walk_art[key], anchor='nw')
+        return top
+
+    def _swinging_boss(self, x, foot_y, facing_right, angle):
+        source = self.art['boss']
+        width, height = source.width(), source.height()
+        if self.boss_club_parts is None:
+            cut = split_club(self._boss_content_bounds(source))
+            left, top, club_width, club_height = cut.bounds
+            body = self._new_photo(width, height)
+            body.tk.call(str(body), 'copy', str(source), '-from',
+                         0, 0, width, top, '-to', 0, 0)
+            bottom = top + club_height
+            body.tk.call(str(body), 'copy', str(source), '-from',
+                         0, bottom, width, height, '-to', 0, bottom)
+            pixels = []
+            for row, right in enumerate(cut.row_ends):
+                source_y = top + row
+                body.tk.call(str(body), 'copy', str(source), '-from',
+                             right, source_y, width, source_y + 1, '-to', right, source_y)
+                colors = [
+                    None if source.transparency_get(column, source_y)
+                    else '#%02x%02x%02x' % source.get(column, source_y)
+                    for column in range(left, right)
+                ]
+                pixels.append(colors + [None] * (club_width - len(colors)))
+            self.boss_club_parts = cut, pixels, (body, body.subsample(-1, 1))
+
+        cut, pixels, bodies = self.boss_club_parts
+        angle = snap_angle(angle)
+        key = angle, facing_right
+        if key not in self.boss_club_art:
+            rows = list(rotate_pixels(pixels, angle))
+            art = self._new_photo(len(rows[0]), len(rows))
+            for row_y, row in enumerate(rows):
+                start = 0
+                for visible, run in groupby(row, key=lambda color: color is not None):
+                    colors = list(run)
+                    if visible:
+                        art.put('{' + ' '.join(colors) + '}', to=(start, row_y))
+                    start += len(colors)
+            dx, dy = club_position(cut, angle, art.width(), art.height())
+            if facing_right:
+                art = art.subsample(-1, 1)
+                dx = width - dx - art.width()
+            self.boss_club_art[key] = art, dx, dy
+        art, dx, dy = self.boss_club_art[key]
+        left, top = x - width / 2, foot_y - height
+        self.canvas.create_image(left, top, image=bodies[int(facing_right)], anchor='nw')
+        self.canvas.create_image(left + dx, top + dy, image=art, anchor='nw')
+        return top
+
     def rect(self, x, y, width, height, color, outline=None, line_width=1):
         self.canvas.create_rectangle(x, y, x + width, y + height, fill=color, outline=outline or '', width=line_width)
+
+    def translucent_rect(self, x, y, width, height, color, opacity):
+        stipples = ('gray12', 'gray25', 'gray50', 'gray75')
+        level = min(len(stipples) - 1, opacity // 55)
+        self.canvas.create_rectangle(x, y, x + width, y + height, fill=color,
+                                     outline='', stipple=stipples[level])
 
     def circle(self, x, y, radius, color, outline=None, width=1):
         self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius, fill=color or '',

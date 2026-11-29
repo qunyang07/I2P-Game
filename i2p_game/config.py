@@ -38,13 +38,15 @@ PLAYER_MELEE_RANGE = 78
 PLAYER_MELEE_COOLDOWN = 1.05
 PLAYER_MELEE_FLASH_DURATION = 0.22
 PLAYER_RANGED_RANGE = 153
-PLAYER_RANGED_INTERVAL = 0.37
+PLAYER_RANGED_INTERVAL = 0.49
 DROP_ATTRACT_RANGE = 60
 DROP_COLLECT_RANGE = 14
 DROP_ATTRACT_SPEED = 420
 DROP_BURST_DISTANCE = (18, 36)
 DROP_BURST_HEIGHT = (12, 22)
 DROP_BURST_TIME = (0.24, 0.36)
+DROP_BLINK_AFTER = 16.0
+DROP_DESPAWN_AFTER = 20.0
 DOG_KNOCKBACK_DISTANCE = 34
 DOG_EFFECT_DURATION = 0.38
 DOG_KNOCKBACK_EFFECT_DURATION = 0.55
@@ -152,8 +154,31 @@ DEFENSES = (
                 (8, 4), 200, 34, 1.25, PURPLE, 'egg_launcher', 'egg', splash_radius=38),
 )
 
+@dataclass(frozen=True)
+class PlayerUpgrade:
+    stat: str
+    amount: int | float
+    title: tuple[str, str]
+    label: tuple[str, str]
+    color: str
+
+    @property
+    def description(self):
+        zh, en = self.label
+        return f'{zh} {self.amount:+g}', f'{en} {self.amount:+g}'
+
+
 UPGRADES = (
-    (('攻擊強化', 'Power'), ('玩家攻擊傷害 +8', 'Player damage +8'), GOLD),
-    (('生命強化', 'Vitality'), ('最大生命與目前生命 +25', 'Maximum and current HP +25'), GREEN),
-    (('移動強化', 'Agility'), ('移動速度 +30', 'Movement speed +30'), BLUE),
+    PlayerUpgrade('damage', 8, ('攻擊強化', 'Power'),
+                  ('攻擊傷害', 'Attack damage'), GOLD),
+    PlayerUpgrade('max_player_hp', 25, ('生命強化', 'Vitality'),
+                  ('最大與目前生命', 'Max and current HP'), GREEN),
+    PlayerUpgrade('player_speed', 30, ('移動強化', 'Agility'),
+                  ('移動速度', 'Movement speed'), BLUE),
+    PlayerUpgrade('player_melee_range', 20, ('近戰範圍', 'Melee reach'),
+                  ('近戰半徑（像素）', 'Melee radius (px)'), RED),
+    PlayerUpgrade('player_ranged_rate', 0.45, ('遠程射速', 'Rapid fire'),
+                  ('每秒發射次數', 'Shots per second'), BLUE),
+    PlayerUpgrade('player_pickup_range', 24, ('資源吸附', 'Loot magnet'),
+                  ('吸附半徑（像素）', 'Pickup radius (px)'), PURPLE),
 )

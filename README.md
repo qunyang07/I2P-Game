@@ -1,33 +1,57 @@
 # Auditorium Defense
 
-A bilingual defense game set at the NTHU Auditorium. Protect the auditorium through five increasingly difficult waves, collect parts and energy, place defenses, and defeat the final boss. The background changes at Wave 4. Pygame is preferred; Tkinter is used if Pygame is unavailable.
+A bilingual defense game set at the NTHU Auditorium. Protect the auditorium, collect parts and energy, and build defenses between waves. The main menu offers **Standard** and **Endless** modes, plus a guided tutorial, controls, and an encyclopedia.
 
 ## Run
 
-```bash
-python auditorium_defense.py
+Install Pygame and launch from the project folder.
+
+```sh
+python -m pip install pygame
+python main.py
 ```
 
-You can also run `python main.py`. The Traditional Chinese interface uses the bundled font at `assets/fonts/NotoSansTC.ttf`.
+You can also run `python auditorium_defense.py`. The Traditional Chinese interface uses the bundled font at `assets/fonts/NotoSansTC.ttf`.
+
+## Game modes
+
+- **Standard · Normal** has five waves and a final Boss encounter. The battlefield background changes at wave 4.
+- **Standard · Hard** has eight waves and Boss encounters on waves 5 and 8. It adds two purchasable build sites and makes enemies more dangerous.
+- **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1640 × 1140 map. The minimap shows the defender and the auditorium, with red dots for live Bosses. There are 36 build sites, including 12 unlocked inner sites, 16 purchasable outer sites, and 8 purchasable scattered sites. The pixel-art scenery thins out from the center into open grass in both palettes.
+
+Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting on wave 15, Bosses can appear alongside regular enemies. Starting on wave 20, Boss waves can have two Bosses, rising to three from wave 40. Each Boss advances through its own three stages. The run ends when either the defender or the auditorium runs out of health, and the results screen shows how many waves you cleared.
+
+After a daytime Endless wave, there is a 12% chance that the next wave will be a night event. A warning appears during preparation. During the event, the map switches to its night palette and enemies move 18% faster, have 25% more health, and drop more resources. A defeated Endless Boss drops 12 parts and 6 energy by day, or 16 parts and 8 energy at night.
 
 ## Controls
 
-- Arrow keys or WASD: move
-- Space or click inside the battlefield: manual melee attack
-- Between waves: click a pad or press Tab to select one, then press 1–5 to build
-- R: repair the auditorium
-- U: upgrade the selected defense
-- Enter: start the next wave
-- Esc: pause or return to the title screen
-- H on the title screen: open the new player guide
+| Action | Input |
+| --- | --- |
+| Move | WASD |
+| Melee attack | Space in either mode, or left-click the battlefield in Standard |
+| Ranged attack | Automatic in Standard. Aim with the cursor and click or hold the left mouse button in Endless. |
+| Select a build site during preparation | Click a site, press Left or Right, or press P to cycle |
+| Select or build a defense | Up or Down to select a defense, Enter to build with the site selected, or press 1–5 to build directly. You can also use the defense buttons. |
+| Repair the auditorium or upgrade a defense | R to repair, U to upgrade |
+| Dismantle the selected defense | Delete, then confirm |
+| Start the next wave | Backspace |
+| Change game speed | Q to cycle 1×, 1.5×, and 2× |
+| Navigate menus | Tab or Shift+Tab to move focus, Enter to activate, and Esc to go back or pause |
+| Open the guide from the main menu | H |
+
+## Combat and upgrades
+
+- The defender's starting ranged interval is **0.49 seconds**. Melee attacks hit enemies within a circle around the defender, and the defender and Boss have directional walk animations.
+- A Boss returns from another entry point after its first two health bars are depleted. Its second stage uses orbiting eggs. In the third stage, it raises and swings its club before sending fissures across the ground.
+- Parts and energy fly toward the defender when nearby. Uncollected drops flash after 16 seconds on the ground and disappear after 20 seconds. Dismantling a defense refunds half of its build and upgrade costs, rounded down for each resource.
+- Each level-up offers three random choices. Standard upgrades cover damage, health, movement speed, melee reach, ranged fire rate, and loot pickup range. Endless also offers multishot, larger bolts, shorter melee cooldown, and orbiting eggs that damage enemies and intercept hostile projectiles.
+- Standard defenses reach Lv.3. Endless defenses have no level cap. At Lv.4, the egg launcher gains multishot, construction walls draw in nearby enemies, Steak collects nearby drops, and Cheng Kung Lake summons short-lived NaiFrogs that seek enemies and deal splash damage. The built-in upgrade panel shows each effect and its cost.
 
 ## Project layout
 
-- `i2p_game/config.py`: field layout, enemy and boss balance, waves, defenses, and upgrades
-- `i2p_game/models.py`: enemy, tower, drop, shot, and button data objects
-- `i2p_game/game.py`: movement, combat, building, resources, wave transitions, and boss logic
-- `i2p_game/interface.py`: input handling, tutorial, HUD, menus, and battlefield drawing
-- `i2p_game/canvas.py`: Pygame and Tkinter drawing backends
-- `i2p_game/artwork.py`: image paths and in-game sprite sizes
-- `assets/images/`: supplied characters, defenses, projectiles, and backgrounds, plus display-sized PNG versions used at runtime
-- `i2p_game/launcher.py`: application startup and event loops
+- `i2p_game/launcher.py` and `canvas.py` handle startup, input events, and the Pygame and Tkinter drawing backends.
+- `i2p_game/game.py`, `config.py`, and `models.py` contain the simulation, balance data, and game objects.
+- `i2p_game/interface.py` handles menus, the tutorial, the HUD, and battlefield drawing.
+- `i2p_game/endless.py`, `endless_upgrades.py`, `endless_terrain.py`, and `endless_view.py` handle Endless waves, upgrades, terrain, the camera, and the minimap.
+- The `boss_*.py`, `defender_walk.py`, and `combat_fx.py` modules contain the special attacks, sprite animation, and combat effects.
+- `i2p_game/artwork.py` maps runtime images from `assets/images(new)/` to their in-game sizes.
