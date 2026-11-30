@@ -1,10 +1,9 @@
 """Pygame and Tkinter drawing adapters."""
 
 from pathlib import Path
-from collections import deque
 from contextlib import contextmanager, nullcontext
 from itertools import groupby
-from .artwork import ARTWORK_FILES, SPRITE_SIZES
+from .artwork import ARTWORK_FILES, ASSET_DIR, SPRITE_SIZES
 from .boss_club import club_position, rotate_pixels, snap_angle, split_club
 from . import defender_walk
 from .boss_walk import hip_row, leg_strips, motion
@@ -21,7 +20,6 @@ class PygameCanvas:
             name: pygame.image.load(str(path)).convert_alpha()
             for name, path in ARTWORK_FILES.items()
         }
-        self._remove_white_background(source_art['nailong'])
         self.source_art = {
             name: self._trim_transparent(image)
             for name, image in source_art.items()
@@ -58,36 +56,6 @@ class PygameCanvas:
         print("Font test successful:", test_surface.get_size())
 
     @staticmethod
-    def _remove_white_background(image):
-        """Make an edge-connected near-white backdrop transparent."""
-        width, height = image.get_size()
-        queue = deque()
-
-        def is_background(x, y):
-            red, green, blue, alpha = image.get_at((x, y))
-            return (alpha > 0 and min(red, green, blue) >= 238
-                    and max(red, green, blue) - min(red, green, blue) <= 18)
-
-        def enqueue(x, y):
-            if is_background(x, y):
-                image.set_at((x, y), (255, 255, 255, 0))
-                queue.append((x, y))
-
-        for x in range(width):
-            enqueue(x, 0)
-            enqueue(x, height - 1)
-        for y in range(1, height - 1):
-            enqueue(0, y)
-            enqueue(width - 1, y)
-
-        while queue:
-            x, y = queue.popleft()
-            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-                if 0 <= nx < width and 0 <= ny < height and is_background(nx, ny):
-                    image.set_at((nx, ny), (255, 255, 255, 0))
-                    queue.append((nx, ny))
-
-    @staticmethod
     def _trim_transparent(image):
         """Crop an image to its nontransparent pixels without modifying its source."""
         bounds = image.get_bounding_rect(min_alpha=1)
@@ -120,6 +88,9 @@ class PygameCanvas:
     def set_display(self, screen):
         """Resize the render surface and artwork with the display scale."""
         self.display = screen
+        width, height = screen.get_size()
+        if self.screen.get_size() == (width * RENDER_SCALE, height * RENDER_SCALE):
+            return
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
         self.damage_glow = None
@@ -392,7 +363,11 @@ class TkCanvas:
 
         self.canvas = canvas
         self.art = {}
-        for name, path in ARTWORK_FILES.items():
+        # Tk's built-in photo reader needs the bundled PNG versions.
+        paths = dict(ARTWORK_FILES)
+        paths['auditorium_title'] = paths['auditorium_title'].with_name('auditorium_title.png')
+        paths['wall'] = ASSET_DIR / 'images' / 'Wall_sprite.png'
+        for name, path in paths.items():
             self.art[name] = PhotoImage(master=canvas, file=str(path))
         for name, size in SPRITE_SIZES.items():
             art = self.art[name]

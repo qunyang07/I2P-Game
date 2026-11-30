@@ -1363,6 +1363,14 @@ class Game:
         self.message('波次已清除，可拾取資源或整備',
                      'Wave cleared. Gather supplies or prepare the defenses.')
 
+    def check_defeat(self):
+        if self.player_hp == 0 or self.base_hp == 0:
+            self.phase = 'loss'
+            self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (
+                '守衛的生命已歸零', 'The defender fell')
+            return True
+        return False
+
     def update(self, dt, dx, dy, time_scale=1.0):
         """Advance all movement, attacks, and cooldowns on scaled game time."""
         dt *= time_scale
@@ -1390,6 +1398,7 @@ class Game:
             self.update_player_orbit(dt)
             self.collect_drops(dt)
             self.update_projectiles(dt)
+            self.check_defeat()
             return
 
         self.elapsed += dt
@@ -1415,27 +1424,20 @@ class Game:
         self.move_enemies(dt)
         self.update_boss_attacks(dt)
         self.update_player_orbit(dt)
-        if self.player_hp == 0 or self.base_hp == 0:
-            self.phase = 'loss'
-            self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (
-                '守衛的生命已歸零', 'The defender fell')
+        if self.check_defeat():
             return
 
         self.attack(dt)
         if self.lake_frogs:
             self.update_lake_frogs(dt)
         self.update_projectiles(dt)
+        if self.check_defeat():
+            return
         self.advance_boss_phase()
         self.remove_defeated()
         self.collect_drops(dt)
 
         if self.mode == 'endless':
-            if self.player_hp == 0 or self.base_hp == 0:
-                self.phase = 'loss'
-                self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (
-                    '守衛的生命已歸零', 'The defender fell'
-                )
-                return
             if self.spawned == self.wave_total and not self.enemies:
                 self.finish_endless_wave()
             if self.xp >= self.next_xp:
