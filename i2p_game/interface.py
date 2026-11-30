@@ -18,7 +18,7 @@ from .config import (
     PURPLE, RED, REPAIR_COST, REPAIR_HP, SIDE, TEXT, WIDTH,
     UPGRADE_COSTS,
 )
-from .endless_upgrades import tower_perk_text, tower_reach, tower_upgrade_cost
+from .endless_upgrades import steak_loot_range, tower_perk_text, tower_reach, tower_upgrade_cost
 from .endless_terrain import draw_terrain
 from .endless_view import Camera, WorldCanvas, draw_minimap, minimap_bounds
 from .models import Button
@@ -926,6 +926,7 @@ class Interface:
 
     def draw_field(self, camera=None):
         draw, game = self.canvas, self.game
+        endless_mode = game.mode == 'endless'
         rainy = bool(game.night_event) if camera is not None else game.wave >= FIELD2_START_WAVE
         background = 'field2' if rainy else 'field1'
         origin = FIELD[0] + 1, FIELD[1] + 1
@@ -951,9 +952,13 @@ class Interface:
                              step=7, rim=3 if focused_pad else 2)
             if focused_pad and tower is not None:
                 defense = DEFENSES[tower.kind]
-                reach = tower_reach(defense, tower.upgrade_level, game.mode == 'endless')
+                reach = tower_reach(defense, tower.upgrade_level, endless_mode)
                 if reach > 0:
                     draw.circle(x, y, reach, None, outline='#ffffff', width=1)
+                if endless_mode and defense.mode == 'dog':
+                    pickup_radius = steak_loot_range(tower.upgrade_level, reach)
+                    if pickup_radius > 0:
+                        draw.circle(x, y, pickup_radius, None, outline=BLUE, width=1)
             if tower is None:
                 if unlocked:
                     self.text(x, y, str(index + 1), 17, MUTED, 'center')

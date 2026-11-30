@@ -425,7 +425,8 @@ class Game:
             for index, tower in enumerate(self.towers):
                 if (tower is not None and not tower.locked and self.unlocked_pads[index]
                         and DEFENSES[tower.kind].mode == 'dog'):
-                    radius = steak_loot_range(tower.upgrade_level)
+                    reach = tower_reach(DEFENSES[tower.kind], tower.upgrade_level, endless=True)
+                    radius = steak_loot_range(tower.upgrade_level, reach)
                     if radius:
                         loot_helpers.append((*self.pads[index], radius))
         remaining = []
@@ -472,7 +473,7 @@ class Game:
         if self.phase != 'combat' or not self.enemies:
             return
         eggs = self.player_orbit_positions()
-        damage = 12 + self.damage // 3
+        damage = 12 + self.damage // 3 + 6 * (self.player_orbit_count - 1)
         for enemy in self.enemies:
             enemy.player_egg_wait = max(0.0, enemy.player_egg_wait - dt)
             if enemy.hp <= 0 or enemy.player_egg_wait > 0:
@@ -1385,6 +1386,7 @@ class Game:
         for enemy in self.enemies:
             enemy.knockback_effect = max(0.0, enemy.knockback_effect - dt)
         self.notice_left = max(0.0, self.notice_left - dt)
+        self.hurt_wait = max(0.0, self.hurt_wait - dt)
         self.melee_wait = max(0.0, self.melee_wait - dt)
         self.melee_flash = max(0.0, self.melee_flash - dt)
         self.move_player(dx, dy, dt)
@@ -1402,7 +1404,6 @@ class Game:
             return
 
         self.elapsed += dt
-        self.hurt_wait = max(0.0, self.hurt_wait - dt)
         self.spawn_wait -= dt
         if self.spawn_wait <= 0 and self.spawned < self.wave_total:
             if self.mode == 'endless':

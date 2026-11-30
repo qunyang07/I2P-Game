@@ -33,7 +33,8 @@ OUTER_PADS = ring(OUTER_PAD_COUNT, 333, 272)
 SCATTERED_PADS = tuple(
     (BASE[0] + dx, BASE[1] + dy)
     for dx, dy in ((-476, -305), (-476, 305), (-100, 450), (346, 387),
-                   (598, 128), (346, -387), (-100, -450), (598, -128))
+                   (598, 128), (346, -387), (-100, -450), (598, -128),
+                   (-598, 128), (-598, -128))
 )
 PADS = INNER_PADS + OUTER_PADS + SCATTERED_PADS
 PAD_COSTS = ((10, 4),) * OUTER_PAD_COUNT + ((16, 7),) * len(SCATTERED_PADS)
@@ -72,11 +73,14 @@ def make_wave(index, rng):
 
 
 def spawn_interval(index):
-    return 0.40 + 1.03 / (1 + index / 13)
+    interval = 0.40 + 1.03 / (1 + index / 13)
+    later_progress = min(1.0, max(0, index - 11) / 38)
+    return interval * (1 - 0.40 * later_progress)
 
 
 def concurrent_regular_limit(index):
-    return 18 + min(38, index)
+    later_capacity = min(18, max(0, index - 11) // 2)
+    return 18 + min(38, index) + later_capacity
 
 
 def enemy_hp_scale(index):

@@ -164,6 +164,9 @@ class PlayerUpgrade:
 
     @property
     def description(self):
+        if self.stat == 'player_orbit_count':
+            return ('環繞奶蛋 +1，每顆傷害提升',
+                    'Orbit egg +1, each egg gains damage')
         zh, en = self.label
         return f'{zh} {self.amount:+g}', f'{en} {self.amount:+g}'
 

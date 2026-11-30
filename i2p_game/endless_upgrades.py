@@ -7,7 +7,7 @@ from .config import BLUE, GOLD, PURPLE, RED, UPGRADE_COSTS, PlayerUpgrade
 
 PERK_LEVEL = 4
 MIN_PLAYER_MELEE_COOLDOWN = 0.22
-PLAYER_ORBIT_DISTANCE = 48
+PLAYER_ORBIT_DISTANCE = 64
 PLAYER_ORBIT_EGG_RADIUS = 10
 PLAYER_ORBIT_HIT_INTERVAL = 0.48
 PLAYER_ORBIT_SPEED = 2.5
@@ -18,7 +18,7 @@ ENDLESS_UPGRADES = (
     PlayerUpgrade('player_shot_radius', 2, ('強化彈體', 'Larger bolts'),
                   ('子彈半徑（像素）', 'Projectile radius (px)'), GOLD),
     PlayerUpgrade('player_orbit_count', 1, ('環繞奶蛋', 'Orbiting eggs'),
-                  ('環繞奶蛋（傷敵與擋彈）', 'Orbit eggs (hit and block)'), PURPLE),
+                  ('環繞奶蛋（傷害隨數量增加）', 'Eggs (damage scales with count)'), PURPLE),
     PlayerUpgrade('player_melee_cooldown', -0.08, ('近戰冷卻縮短', 'Quick melee'),
                   ('近戰冷卻（秒）', 'Melee cooldown (s)'), RED),
 )
@@ -61,8 +61,8 @@ def wall_taunt_range(level):
     return 0 if level < PERK_LEVEL else 110 + 8 * (level - PERK_LEVEL)
 
 
-def steak_loot_range(level):
-    return 0 if level < PERK_LEVEL else 140 + 12 * (level - PERK_LEVEL)
+def steak_loot_range(level, attack_range):
+    return 0 if level < PERK_LEVEL else attack_range + 35
 
 
 def egg_volley_count(level):
@@ -78,7 +78,7 @@ def tower_perk_text(definition, level):
     if definition.mode == 'dog':
         if level < PERK_LEVEL:
             return 'Lv.4 解鎖代收', 'Lv.4 unlocks loot pickup'
-        radius = steak_loot_range(level)
+        radius = steak_loot_range(level, tower_reach(definition, level, endless=True))
         return f'代收半徑 {radius}', f'Loot pickup radius {radius}'
     if definition.mode == 'egg':
         if level < PERK_LEVEL:

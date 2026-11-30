@@ -17,7 +17,7 @@ You can also run `python auditorium_defense.py`. The Traditional Chinese interfa
 
 - **Standard · Normal** has five waves and a final Boss encounter. The battlefield background changes at wave 4.
 - **Standard · Hard** has eight waves and Boss encounters on waves 5 and 8. It adds two purchasable build sites and makes enemies more dangerous.
-- **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1640 × 1140 map. The minimap shows the defender and the auditorium, with red dots for live Bosses. There are 36 build sites, including 12 unlocked inner sites, 16 purchasable outer sites, and 8 purchasable scattered sites. The pixel-art scenery thins out from the center into open grass in both palettes.
+- **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1640 × 1140 map. The minimap shows the defender and the auditorium, with red dots for live Bosses. There are 38 build sites, including 12 unlocked inner sites, 16 purchasable outer sites, and 10 purchasable scattered sites. The pixel-art scenery thins out from the center into open grass in both palettes.
 
 Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting on wave 15, Bosses can appear alongside regular enemies. Starting on wave 20, Boss waves can have two Bosses, rising to three from wave 40. Each Boss advances through its own three stages. The run ends when either the defender or the auditorium runs out of health, and the results screen shows how many waves you cleared.
 
