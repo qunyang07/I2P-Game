@@ -102,6 +102,10 @@ class Interface:
         self.exit_confirmation = False
         self.demolition_request = None
         self.quit_requested = False
+        self.developer_open = False
+        self.developer_placing_enemy = False
+        self.developer_enemy_kind = 0
+        self.developer_buttons = ()
 
     def word(self, chinese, english):
         return chinese if self.canvas.chinese else english
@@ -348,6 +352,8 @@ class Interface:
     def reset_session_controls(self):
         self.keys.clear()
         self.fire_held = False
+        self.developer_open = False
+        self.developer_placing_enemy = False
         self.focus_hold_elapsed.clear()
         self.focus_repeat_elapsed.clear()
         self.focus_paused = False
@@ -591,6 +597,35 @@ class Interface:
         if key in self.keys:
             return
         self.keys.add(key)
+        if key == 'f3' and self.game.phase in ('combat', 'prepare', 'upgrade'):
+            self.developer_open = not self.developer_open
+            self.developer_placing_enemy = False
+            if self.developer_open:
+                self.release_pointer()
+            return
+        if self.developer_open:
+            if key == 'escape':
+                if self.developer_placing_enemy:
+                    self.developer_placing_enemy = False
+                else:
+                    self.developer_open = False
+            elif key == 'i':
+                self.game.dev_toggle_invincible()
+            elif key in ('+', '=', 'kp_plus'):
+                self.adjust_developer_resources(5, 2)
+            elif key in ('-', 'kp_minus'):
+                self.adjust_developer_resources(-5, -2)
+            elif key in ('left bracket', '['):
+                self.developer_set_wave(self.game.wave - 1)
+            elif key in ('right bracket', ']'):
+                self.developer_set_wave(self.game.wave + 1)
+            elif key == 'left':
+                self.cycle_developer_enemy(-1)
+            elif key == 'right':
+                self.cycle_developer_enemy(1)
+            elif key == 'p':
+                self.toggle_developer_placement()
+            return
         if key in ('shift', 'left shift', 'right shift'):
             self.reset_focus_repeat_delay()
         phase = self.game.phase
@@ -830,6 +865,23 @@ class Interface:
                     button.action()
                     break
             return
+        developer_panel_bounds = (640, 84, 488, 560)
+        if self.developer_open:
+            if inside(x, y, developer_panel_bounds):
+                for button in reversed(self.developer_buttons):
+                    if inside(x, y, button.bounds):
+                        button.action()
+                        break
+            elif (self.developer_placing_enemy
+                  and self.game.phase in ('combat', 'prepare') and inside(x, y, FIELD)):
+                point = self.developer_world_point(x, y)
+                if point is not None:
+                    placed = self.game.dev_place_enemy(self.developer_enemy_kind, *point)
+                    if placed:
+                        self.game.message('已放置敵人', 'Enemy placed')
+                    else:
+                        self.game.message('場上已有 Boss', 'A Boss is already active')
+            return
         for button_index in range(len(self.buttons) - 1, -1, -1):
             button = self.buttons[button_index]
             if inside(x, y, button.bounds):
@@ -894,13 +946,17 @@ class Interface:
         self.update_focus_key_repeat(dt)
         if self.demolition_request is not None:
             return
-        keys = self.keys
-        if movement_keys is not None:
+        keys = self.keys if not self.developer_open else set()
+        if movement_keys is not None and not self.developer_open:
             keys = self.keys | set(movement_keys)
         dx = int('d' in keys) - int('a' in keys)
         dy = int('s' in keys) - int('w' in keys)
         base_hp = self.game.base_hp
-        self.game.update(frame_dt, dx, dy, time_scale=self.game_speed)
+        if not self.developer_open:
+            self.game.update(frame_dt, dx, dy, time_scale=self.game_speed)
+        if self.game.phase not in ('combat', 'prepare', 'upgrade'):
+            self.developer_open = False
+            self.developer_placing_enemy = False
         if self.game.phase != 'combat':
             self.release_pointer()
         elif self.fire_held:
@@ -937,6 +993,8 @@ class Interface:
             draw_terrain(draw, camera, game.field, background, origin)
         base_x, base_y = game.base
         self.draw_courtyard(base_x, base_y, rainy)
+        if game.dev_invincible:
+            self.draw_invincibility_shield((base_x, base_y - 2), 58)
         draw.sprite('auditorium_logo', base_x, base_y + 40)
         self.pixel_meter(base_x - 53, base_y - BASE_RADIUS - 14,
                          106, 14, game.base_hp / MAX_BASE_HP,
@@ -1093,6 +1151,8 @@ class Interface:
         x, y = game.player_x, game.player_y
         pose_x, pose_y = posed_position(x, y, game.player_attack_pose)
         sprite_top = pose_y - 77  # Defender sprite is 84 px tall with a 7 px foot offset.
+        if game.dev_invincible:
+            self.draw_invincibility_shield((pose_x, pose_y - 34), 43)
         eggs = game.player_orbit_positions()
         for egg_x, egg_y in eggs:
             if egg_y < y:
@@ -1935,6 +1995,176 @@ class Interface:
         self.button(596, 425, 176, 43, ('確認拆除', 'Dismantle'), self.confirm_demolition,
                     RED, True, size=16)
 
+    def adjust_developer_resources(self, parts_delta, energy_delta):
+        game = self.game
+        game.parts = max(0, game.parts + parts_delta)
+        game.energy = max(0, game.energy + energy_delta)
+        game.message(f'資源：零件 {game.parts}、能量 {game.energy}',
+                     f'Resources: {game.parts} parts, {game.energy} energy')
+
+    def developer_set_wave(self, wave):
+        self.game.dev_set_wave(wave)
+        self.developer_placing_enemy = False
+
+    def cycle_developer_enemy(self, direction=1):
+        self.developer_enemy_kind = (
+            self.developer_enemy_kind + direction
+        ) % len(ENEMY_KINDS)
+
+    def toggle_developer_placement(self):
+        self.developer_placing_enemy = not self.developer_placing_enemy
+
+    def developer_world_point(self, x, y):
+        if inside(x, y, minimap_bounds(FIELD)):
+            return None
+        if self.game.mode != 'endless':
+            return x, y
+        camera = Camera.follow(FIELD, self.game.field,
+                               self.game.player_x, self.game.player_y)
+        return camera.to_world(x, y)
+
+    def draw_developer_panel(self):
+        game = self.game
+        x, y, width, height = 640, 84, 488, 560
+        self.overlay(x, y, width, height)
+        self.pixel_frame((x + 14, y + 12, 102, 24), FRAME_INSET, BLUE, step=3, rim=1)
+        self.label(x + 65, y + 24, 'DEV  /  LIVE', 'DEV  /  LIVE', 11, BLUE, 'center')
+        self.label(x + 20, y + 52, '開發者控制台', 'Developer console', 23, TEXT)
+        self.label(x + width - 20, y + 52, 'F3 關閉', 'F3 close', 13, MUTED, 'e')
+        self.canvas.line((x + 18, y + 69), (x + width - 18, y + 69), FRAME_EDGE, 2)
+
+        self.label(x + 20, y + 88, '即時狀態', 'LIVE STATE', 13, BLUE)
+        wave_limit = '∞' if game.mode == 'endless' else str(len(game.waves))
+        enemy_count = sum(enemy.hp > 0 for enemy in game.enemies)
+        mode_name = '無盡' if game.mode == 'endless' else (
+            '困難' if game.difficulty == 'hard' else '普通'
+        )
+        mode_name_en = 'Endless' if game.mode == 'endless' else (
+            'Hard' if game.difficulty == 'hard' else 'Normal'
+        )
+        self.label(x + 20, y + 111,
+                   f'{mode_name}　波次 {game.wave + 1}/{wave_limit}',
+                   f'{mode_name_en}　Wave {game.wave + 1}/{wave_limit}', 14, TEXT)
+        self.label(x + width - 20, y + 111,
+                   f'敵人 {enemy_count}　{game.player_x:.0f},{game.player_y:.0f}',
+                   f'Enemies {enemy_count}　{game.player_x:.0f},{game.player_y:.0f}',
+                   12, MUTED, 'e')
+        if game.dev_invincible:
+            self.label(x + width - 20, y + 88, '無敵啟用', 'INVINCIBLE ON',
+                       11, GREEN, 'e')
+
+        self.label(x + 20, y + 137, '守衛生命', 'DEFENDER HP', 12, BLUE)
+        self.label(x + width - 20, y + 137,
+                   f'{game.player_hp}/{game.max_player_hp}',
+                   f'{game.player_hp}/{game.max_player_hp}', 12, TEXT, 'e')
+        self.draw_developer_meter(x + 20, y + 145, width - 40,
+                                  game.player_hp, game.max_player_hp, BLUE)
+        self.label(x + 20, y + 171, '禮堂耐久', 'AUDITORIUM HP', 12, GREEN)
+        self.label(x + width - 20, y + 171,
+                   f'{game.base_hp}/{MAX_BASE_HP}',
+                   f'{game.base_hp}/{MAX_BASE_HP}', 12, TEXT, 'e')
+        self.draw_developer_meter(x + 20, y + 179, width - 40,
+                                  game.base_hp, MAX_BASE_HP, GREEN)
+
+        resource_y = y + 203
+        resource_w = (width - 54) // 2
+        for index, (title, title_en, value, accent) in enumerate((
+            ('零件', 'PARTS', game.parts, GOLD),
+            ('能量', 'ENERGY', game.energy, PURPLE),
+        )):
+            rx = x + 18 + index * (resource_w + 18)
+            self.pixel_frame((rx, resource_y, resource_w, 46), FRAME_INSET,
+                             accent, step=4, rim=2)
+            self.label(rx + 12, resource_y + 14, title, title_en, 11, MUTED)
+            self.label(rx + resource_w - 12, resource_y + 25,
+                       str(value), str(value), 21, accent, 'e')
+
+        self.canvas.line((x + 18, y + 260), (x + width - 18, y + 260), FRAME_EDGE, 1)
+        self.label(x + 20, y + 280, '快速測試', 'QUICK ACTIONS', 13, BLUE)
+        saved_focus = self.focused_button_index
+        self.focused_button_index = None
+        row1 = y + 290
+        action_width = (width - 52) // 3
+        self.button(x + 18, row1, action_width, 40, ('無敵切換 (I)', 'Invincible (I)'),
+                    game.dev_toggle_invincible, GREEN if game.dev_invincible else BLUE)
+        self.button(x + 18 + action_width + 8, row1, action_width, 40,
+                    ('資源 +5/+2', 'Resources +5/+2'),
+                    lambda: self.adjust_developer_resources(5, 2), GOLD)
+        self.button(x + 26 + 2 * (action_width + 8), row1, action_width, 40,
+                    ('資源 -5/-2', 'Resources -5/-2'),
+                    lambda: self.adjust_developer_resources(-5, -2), RED)
+
+        self.label(x + 20, y + 354, '設定起始波次', 'STARTING WAVE', 12, MUTED)
+        self.button(x + 18, y + 361, 52, 36, ('−', '−'),
+                    lambda: self.developer_set_wave(game.wave - 1), BLUE)
+        self.label(x + width / 2, y + 379,
+                   f'第 {game.wave + 1} 波', f'Wave {game.wave + 1}', 16, TEXT, 'center')
+        self.button(x + width - 70, y + 361, 52, 36, ('+', '+'),
+                    lambda: self.developer_set_wave(game.wave + 1), BLUE)
+
+        self.canvas.line((x + 18, y + 409), (x + width - 18, y + 409), FRAME_EDGE, 1)
+        self.label(x + 20, y + 429, '放置敵人', 'SPAWN ENEMY', 13, BLUE)
+        kind = ENEMY_KINDS[self.developer_enemy_kind]
+        card = (x + 18, y + 438, width - 36, 92)
+        self.pixel_frame(card, FRAME_INSET, kind.color, step=4, rim=2)
+        portrait_bounds = (x + 27, y + 448, 72, 72)
+        self.pixel_frame(portrait_bounds, FRAME_INK, kind.color, step=3, rim=2)
+        self.canvas.portrait(kind.artwork, portrait_bounds[0] + 7,
+                             portrait_bounds[1] + 7, 58)
+        self.label(x + 112, y + 455, *kind.name, 16, TEXT)
+        self.label(x + 112, y + 477,
+                   f'生命 {kind.hp}　速度 {kind.speed}　傷害 {kind.base_damage}',
+                   f'HP {kind.hp}　Speed {kind.speed}　Damage {kind.base_damage}',
+                   11, MUTED)
+        self.button(x + 108, y + 490, 38, 30, ('‹', '‹'),
+                    lambda: self.cycle_developer_enemy(-1), PURPLE)
+        self.button(x + 152, y + 490, 112, 30,
+                    ('切換種類', 'Change type'),
+                    self.toggle_developer_placement, PURPLE,
+                    selected_outline=self.developer_placing_enemy)
+        self.button(x + 270, y + 490, 38, 30, ('›', '›'),
+                    lambda: self.cycle_developer_enemy(1), PURPLE)
+        self.button(x + width - 90, y + 463, 70, 42,
+                    ('取消' if self.developer_placing_enemy else '放置',
+                     'Cancel' if self.developer_placing_enemy else 'Place'),
+                    self.toggle_developer_placement, PURPLE,
+                    selected_outline=self.developer_placing_enemy)
+        self.label(x + 20, y + 537,
+                   'I 無敵　+/- 資源　[ ] 波次　←→ 敵種　P 放置',
+                   'I invincible　+/- resources　[ ] wave　←→ enemy　P place', 11, MUTED)
+        if self.developer_placing_enemy:
+            self.label(x + 20, y + 548, '點擊戰場放置；Esc 取消',
+                       'Click field to place; Esc cancels', 11, GOLD)
+        else:
+            self.label(x + 20, y + 548, '選擇敵人並按「放置」，再點戰場',
+                       'Select enemy, press Place, then click the field', 11, MUTED)
+        self.developer_buttons = tuple(self.buttons)
+        self.focused_button_index = saved_focus
+
+    def draw_developer_meter(self, x, y, width, value, maximum, color):
+        ratio = max(0.0, min(1.0, value / maximum if maximum else 0.0))
+        self.pixel_frame((x, y, width, 15), FRAME_INK, FRAME_EDGE, step=3, rim=1)
+        inner_width = max(0, round((width - 8) * ratio))
+        if inner_width:
+            self.canvas.rect(x + 4, y + 4, inner_width, 7, color)
+
+    def draw_invincibility_shield(self, point, radius):
+        x, y = point
+        pulse = (sin(self.focus_flash_elapsed * 4.2) + 1) / 2
+        outer = radius + 2 * pulse
+        self.canvas.circle(x, y, outer, None, outline='#163946', width=5)
+        self.canvas.circle(x, y, outer, None, outline='#6fe7ff', width=2)
+        self.canvas.circle(x, y, radius - 5 + pulse, None,
+                           outline='#b8f5ff', width=1)
+        for index in range(4):
+            angle = self.focus_flash_elapsed * 0.8 + index * pi / 2
+            start = (x + cos(angle) * (radius + 5),
+                     y + sin(angle) * (radius + 5))
+            end = (x + cos(angle) * (radius + 9),
+                   y + sin(angle) * (radius + 9))
+            color = GOLD if index % 2 == 0 else '#b8f5ff'
+            self.canvas.line(start, end, color, width=2)
+
     def draw_gameplay(self):
         game = self.game
         self.draw_battlefield()
@@ -2014,6 +2244,9 @@ class Interface:
             self.draw_exit_confirmation()
         elif self.demolition_request is not None:
             self.draw_demolition_confirmation()
+        if (self.developer_open and game.phase in ('combat', 'prepare', 'upgrade')
+                and not self.confirmation_open):
+            self.draw_developer_panel()
         if (self.focused_button_index is not None
                 and self.focused_button_index >= len(self.buttons)):
             self.focused_button_index = len(self.buttons) - 1 if self.buttons else None

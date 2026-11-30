@@ -79,6 +79,7 @@ class Game:
         self.player_x, self.player_y = 425.0, 467.0
         self.player_hp = self.max_player_hp = STARTING_PLAYER_HP
         self.base_hp = MAX_BASE_HP
+        self.dev_invincible = False
         self.player_speed, self.damage = 240, 24
         self.player_melee_range = PLAYER_MELEE_RANGE
         self.player_melee_cooldown = PLAYER_MELEE_COOLDOWN
@@ -160,6 +161,64 @@ class Game:
     def message(self, chinese, english):
         self.notice = chinese, english
         self.notice_left = 2.6
+
+    def dev_set_wave(self, wave):
+        """Restart the selected wave for developer testing."""
+        if self.mode == 'endless':
+            self.wave = max(0, int(wave))
+        else:
+            self.wave = max(0, min(len(self.waves) - 1, int(wave)))
+        self.queue_wave()
+        self.enemies.clear()
+        self.projectiles.clear()
+        self.drops.clear()
+        self.lake_frogs.clear()
+        self.damage_numbers.clear()
+        self.attack_effects.clear()
+        self.endless_boss_states.clear()
+        self.boss_encounters = 0
+        self.boss_spawned = False
+        self.boss_preparation = False
+        self.boss_phase = 0
+        self.endless_cleared = self.wave
+        self.endless_ready = False
+        self.phase = 'combat'
+        self.reset_boss_attacks()
+        self.message(f'開發者模式：從第 {self.wave + 1} 波開始',
+                     f'Developer mode: restarted at wave {self.wave + 1}')
+
+    def dev_place_enemy(self, kind_index, x, y):
+        """Place a selected enemy at a chosen world position."""
+        if not 0 <= kind_index < len(ENEMY_KINDS):
+            return False
+        if kind_index == BOSS_KIND:
+            if any(enemy.kind == BOSS_KIND and enemy.hp > 0 for enemy in self.enemies):
+                return False
+            if self.mode == 'endless':
+                self.spawn_endless_boss()
+            else:
+                self.spawn_boss()
+            self.enemies[-1].x, self.enemies[-1].y = x, y
+            return True
+        kind = ENEMY_KINDS[kind_index]
+        if self.mode == 'endless':
+            hp = round(kind.hp * endless.enemy_hp_scale(self.wave)
+                       * (endless.NIGHT_HP_MULTIPLIER if self.night_event else 1))
+        else:
+            hp = kind.hp + 6 * self.wave
+            if self.difficulty == 'hard':
+                hp = round(hp * 1.35)
+        enemy = Enemy(kind_index, x, y, hp, hp, dash_wait=kind.dash_interval)
+        self.enemies.append(enemy)
+        return True
+
+    def dev_toggle_invincible(self):
+        self.dev_invincible = not self.dev_invincible
+        if self.dev_invincible:
+            self.player_hp = self.max_player_hp
+            self.base_hp = MAX_BASE_HP
+        self.message('無敵模式：開' if self.dev_invincible else '無敵模式：關',
+                     'Invincibility: ON' if self.dev_invincible else 'Invincibility: OFF')
 
     def advance_wave(self):
         if self.phase != 'prepare':
@@ -651,6 +710,8 @@ class Game:
         return round(damage * (1.25 if self.difficulty == 'hard' else 1))
 
     def hurt_player_with_boss_attack(self, damage, source, effect):
+        if self.dev_invincible:
+            return False
         if self.hurt_wait > 0 or self.player_hp <= 0:
             return False
         point = (self.player_x, self.player_y)
@@ -890,12 +951,13 @@ class Game:
                     if enemy.base_wait <= 0 and self.hurt_wait <= 0:
                         damage = self.scaled_enemy_damage(kind.player_damage)
                         self.enemy_strike(enemy, (self.player_x, self.player_y), 5)
-                        self.show_damage_number(
-                            self.player_x, self.player_y,
-                            min(self.player_hp, damage), '#ff2020',
-                        )
-                        self.player_hp = max(0, self.player_hp - damage)
-                        self.hurt_wait = 0.62
+                        if not self.dev_invincible:
+                            self.show_damage_number(
+                                self.player_x, self.player_y,
+                                min(self.player_hp, damage), '#ff2020',
+                            )
+                            self.player_hp = max(0, self.player_hp - damage)
+                            self.hurt_wait = 0.62
                         enemy.base_wait = kind.attack_interval * (0.8 if self.difficulty == 'hard' else 1)
                 continue
 
@@ -933,21 +995,23 @@ class Game:
                     else:
                         damage = self.scaled_enemy_damage(kind.base_damage)
                         self.enemy_strike(enemy, self.base, BASE_RADIUS - 4)
-                        self.show_damage_number(
-                            *self.base, min(self.base_hp, damage), '#ff2020'
-                        )
-                        self.base_hp = max(0, self.base_hp - damage)
+                        if not self.dev_invincible:
+                            self.show_damage_number(
+                                *self.base, min(self.base_hp, damage), '#ff2020'
+                            )
+                            self.base_hp = max(0, self.base_hp - damage)
 
             if (enemy.stunned <= 0 and self.hurt_wait <= 0
                     and distance(enemy.x, enemy.y, self.player_x, self.player_y) < kind.radius + 13):
                 damage = self.scaled_enemy_damage(kind.player_damage)
                 self.enemy_strike(enemy, (self.player_x, self.player_y), 5)
-                self.show_damage_number(
-                    self.player_x, self.player_y,
-                    min(self.player_hp, damage), '#ff2020',
-                )
-                self.player_hp = max(0, self.player_hp - damage)
-                self.hurt_wait = 0.62
+                if not self.dev_invincible:
+                    self.show_damage_number(
+                        self.player_x, self.player_y,
+                        min(self.player_hp, damage), '#ff2020',
+                    )
+                    self.player_hp = max(0, self.player_hp - damage)
+                    self.hurt_wait = 0.62
 
     def nearest_target_at(self, x, y, reach, include_enemy_radius=False):
         """Return the living in-range enemy closest to the firing point."""
@@ -1235,10 +1299,11 @@ class Game:
                     continue
                 if base_hit:
                     self.projectile_impact(projectile, point_at(base_t), cue_origin)
-                    self.show_damage_number(
-                        *self.base, min(self.base_hp, projectile.damage), '#ff2020'
-                    )
-                    self.base_hp = max(0, self.base_hp - projectile.damage)
+                    if not self.dev_invincible:
+                        self.show_damage_number(
+                            *self.base, min(self.base_hp, projectile.damage), '#ff2020'
+                        )
+                        self.base_hp = max(0, self.base_hp - projectile.damage)
                     continue
             elif projectile.target_type == 'player':
                 t, hit = segment_hit(self.player_x, self.player_y, 16)
@@ -1246,7 +1311,7 @@ class Game:
                     continue
                 if hit:
                     self.projectile_impact(projectile, point_at(t), cue_origin)
-                    if self.hurt_wait <= 0:
+                    if self.hurt_wait <= 0 and not self.dev_invincible:
                         self.show_damage_number(
                             self.player_x, self.player_y,
                             min(self.player_hp, projectile.damage), '#ff2020',
@@ -1365,6 +1430,8 @@ class Game:
                      'Wave cleared. Gather supplies or prepare the defenses.')
 
     def check_defeat(self):
+        if self.dev_invincible:
+            return False
         if self.player_hp == 0 or self.base_hp == 0:
             self.phase = 'loss'
             self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (

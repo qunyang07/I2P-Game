@@ -39,6 +39,10 @@ After a daytime Endless wave, there is a 12% chance that the next wave will be a
 | Navigate menus | Tab or Shift+Tab to move focus, Enter to activate, and Esc to go back or pause |
 | Open the guide from the main menu | H |
 
+## Developer mode
+
+During combat, preparation, or an upgrade choice, press **F3** to open the developer panel. The game pauses while the panel is open. Toggle invincibility, add or remove parts and energy, or change the wave; changing waves clears the current battlefield and starts the selected wave. Choose an enemy with the arrow keys, then select **Place** and click the battlefield. Only one Boss can be placed at a time. Press **Esc** to cancel placement or close the panel, or **F3** to close it directly.
+
 ## Combat and upgrades
 
 - The defender's starting ranged interval is **0.49 seconds**. Melee attacks hit enemies within a circle around the defender, and the defender and Boss have directional walk animations.
