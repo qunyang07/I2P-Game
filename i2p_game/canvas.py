@@ -3,12 +3,31 @@
 from pathlib import Path
 from contextlib import contextmanager, nullcontext
 from itertools import groupby
+import re
 from .artwork import ARTWORK_FILES, ASSET_DIR, SPRITE_SIZES
 from .boss_club import club_position, rotate_pixels, snap_angle, split_club
 from . import defender_walk
 from .boss_walk import hip_row, leg_strips, motion
 from .config import HEIGHT, RENDER_SCALE, WIDTH
 from .endless_terrain import foreground_mask
+
+
+def centered_pixel_glyphs(pygame, font, value, color):
+    """Center each pixel-font glyph's ink inside its own advance-width cell."""
+    glyphs = [font.render(character, False, color) for character in value]
+    bounds = [glyph.get_bounding_rect() for glyph in glyphs]
+    height = max((box.height for box in bounds), default=1)
+    width = sum(glyph.get_width() for glyph in glyphs)
+    result = pygame.Surface((max(1, width), max(1, height)), pygame.SRCALPHA)
+    baseline = height
+    cursor = 0
+    for glyph, box in zip(glyphs, bounds):
+        if box.height:
+            centered_left = (glyph.get_width() - box.width) // 2 - box.left
+            top = baseline - box.bottom
+            result.blit(glyph, (cursor + centered_left, top))
+        cursor += glyph.get_width()
+    return result
 
 
 class PygameCanvas:
@@ -44,8 +63,15 @@ class PygameCanvas:
             )
 
         self.font_file = str(self.font_file)
+        self.damage_font_file = str(
+            Path(__file__).resolve().parent.parent
+            / 'assets' / 'fonts' / 'MinecraftStandardBold.otf'
+        )
         self.chinese = True
         self.fonts = {}
+        self.damage_fonts = {}
+        self.number_fonts = {}
+        self.number_cell_widths = {}
         self.portrait_cache = {}
 
         # 測試字型能否正常渲染中文字
@@ -97,6 +123,9 @@ class PygameCanvas:
         self.damage_glow_opacity = None
         self._rebuild_render_art()
         self.fonts.clear()
+        self.damage_fonts.clear()
+        self.number_fonts.clear()
+        self.number_cell_widths.clear()
         self.portrait_cache.clear()
 
     def _new_render_surface(self):
@@ -342,6 +371,9 @@ class PygameCanvas:
             )
 
     def text(self, x, y, value, size, color, anchor):
+        if re.search(r'\d', value):
+            self._mixed_numeric_text(x, y, value, size, color, anchor)
+            return
         if size not in self.fonts:
             self.fonts[size] = self.pg.font.Font(
                 self.font_file, max(1, round(size * self.scale))
@@ -356,6 +388,107 @@ class PygameCanvas:
         )
         self.screen.blit(surface, box)
 
+    def _mixed_numeric_text(self, x, y, value, size, color, anchor):
+        pixel_size = max(1, round(size * self.scale))
+        if size not in self.fonts:
+            self.fonts[size] = self.pg.font.Font(
+                self.font_file, pixel_size
+            )
+        regular_font = self.fonts[size]
+        adjacent_letters = ''.join(
+            character for character in value
+            if not character.isdigit() and character.isalpha()
+        )
+        reference_text = adjacent_letters or '0123456789'
+        target_height = regular_font.render(
+            reference_text, True, color
+        ).get_bounding_rect().height
+        font_key = (pixel_size, target_height)
+        if font_key not in self.number_fonts:
+            reference = self.pg.font.Font(self.damage_font_file, pixel_size)
+            reference_height = max(1, reference.render(
+                '0123456789', False, color
+            ).get_bounding_rect().height)
+            estimate = max(1, round(pixel_size * target_height / reference_height))
+            candidates = range(max(1, estimate - 3), estimate + 4)
+            self.number_fonts[font_key] = min(
+                (self.pg.font.Font(self.damage_font_file, candidate)
+                 for candidate in candidates),
+                key=lambda font: abs(font.render(
+                    '0123456789', False, color
+                ).get_bounding_rect().height - target_height),
+            )
+        digit_font = self.number_fonts[font_key]
+        tracking = max(1, round(pixel_size * 0.18))
+        if font_key not in self.number_cell_widths:
+            digit_ink_width = max(
+                digit_font.render(str(digit), False, color).get_bounding_rect().width
+                for digit in range(10)
+            )
+            dot_ink_width = digit_font.render('.', False, color).get_bounding_rect().width
+            self.number_cell_widths[font_key] = (
+                digit_ink_width + tracking,
+                max(regular_font.size('.')[0], dot_ink_width + tracking),
+            )
+        digit_cell_width, dot_cell_width = self.number_cell_widths[font_key]
+        pieces = []
+        for part in re.split(r'(\d+(?:\.\d+)*)', value):
+            if not part:
+                continue
+            if re.fullmatch(r'\d+(?:\.\d+)*', part):
+                for character in part:
+                    full_glyph = centered_pixel_glyphs(
+                        self.pg, digit_font, character, color
+                    )
+                    ink = full_glyph.get_bounding_rect()
+                    surface = self.pg.Surface(ink.size, self.pg.SRCALPHA)
+                    surface.blit(full_glyph, (-ink.left, -ink.top))
+                    cell_width = dot_cell_width if character == '.' else digit_cell_width
+                    pieces.append((surface, cell_width, True))
+            else:
+                surface = regular_font.render(part, True, color)
+                pieces.append((surface, regular_font.size(part)[0], False))
+
+        total_width = sum(cell_width for _, cell_width, _ in pieces)
+        left = int(x * self.scale)
+        if anchor == 'e':
+            left -= total_width
+        elif anchor == 'center':
+            left -= total_width // 2
+        reference = regular_font.render(value, True, color)
+        reference_rect = reference.get_rect(center=(int(x * self.scale), int(y * self.scale)))
+        ground_y = reference_rect.top + reference.get_bounding_rect().bottom
+        for piece, cell_width, pixel_glyph in pieces:
+            ink = piece.get_bounding_rect()
+            top = ground_y - ink.bottom if ink.height else reference_rect.top
+            draw_left = left + (cell_width - piece.get_width()) // 2 if pixel_glyph else left
+            self.screen.blit(piece, (draw_left, top))
+            left += cell_width
+
+    def damage_text(self, x, y, value, size, color, outline):
+        pixel_size = max(1, round(size * self.scale))
+        if pixel_size not in self.damage_fonts:
+            self.damage_fonts[pixel_size] = self.pg.font.Font(
+                self.damage_font_file, pixel_size
+            )
+        glyph = self.damage_fonts[pixel_size].render(value, False, color)
+        mask = self.pg.mask.from_surface(glyph)
+        edge = max(1, round(self.scale))
+        result = self.pg.Surface(
+            (glyph.get_width() + edge * 2, glyph.get_height() + edge * 2),
+            self.pg.SRCALPHA,
+        )
+        outline_glyph = mask.to_surface(
+            setcolor=outline, unsetcolor=(0, 0, 0, 0)
+        )
+        for dx in range(-edge, edge + 1):
+            for dy in range(-edge, edge + 1):
+                if dx * dx + dy * dy <= edge * edge + edge:
+                    result.blit(outline_glyph, (edge + dx, edge + dy))
+        result.blit(glyph, (edge, edge))
+        rect = result.get_rect(center=(round(x * self.scale), round(y * self.scale)))
+        self.screen.blit(result, rect)
+
 
 class TkCanvas:
     def __init__(self, canvas, families):
@@ -363,6 +496,13 @@ class TkCanvas:
 
         self.canvas = canvas
         self.art = {}
+        self._damage_images = []
+        self._damage_fonts = {}
+        self._damage_glyphs = {}
+        self._number_glyph_fonts = {}
+        self._number_cell_widths = {}
+        self._regular_fonts = {}
+        self._number_glyphs = {}
         # Tk's built-in photo reader needs the bundled PNG versions.
         paths = dict(ARTWORK_FILES)
         paths['auditorium_title'] = paths['auditorium_title'].with_name('auditorium_title.png')
@@ -390,6 +530,7 @@ class TkCanvas:
 
     def clear(self, color):
         self.canvas.delete('all')
+        self._damage_images.clear()
         self.canvas.configure(background=color)
 
     def world_clip(self, bounds):
@@ -618,4 +759,144 @@ class TkCanvas:
         self.canvas.create_polygon(*coords, fill=color, outline=outline or '')
 
     def text(self, x, y, value, size, color, anchor):
+        if re.search(r'\d', value):
+            self._mixed_numeric_text(x, y, value, size, color, anchor)
+            return
         self.canvas.create_text(x, y, text=value, anchor=anchor, fill=color, font=(self.family, -size))
+
+    def _mixed_numeric_text(self, x, y, value, size, color, anchor):
+        import pygame
+        from tkinter import PhotoImage, font as tkfont
+
+        if size not in self._regular_fonts:
+            self._regular_fonts[size] = tkfont.Font(
+                root=self.canvas, family=self.family, size=-size
+            )
+        regular_font = self._regular_fonts[size]
+        if size not in self._damage_fonts:
+            pygame.font.init()
+            self._damage_fonts[size] = pygame.font.Font(
+                str(ASSET_DIR / 'fonts' / 'MinecraftStandardBold.otf'), max(1, round(size))
+            )
+        if size not in self._number_glyph_fonts:
+            target_height = regular_font.metrics('ascent')
+            reference = self._damage_fonts[size]
+            reference_height = max(1, reference.render(
+                '0123456789', False, (255, 255, 255)
+            ).get_bounding_rect().height)
+            estimate = max(1, round(size * target_height / reference_height))
+            self._number_glyph_fonts[size] = min(
+                (pygame.font.Font(
+                    str(ASSET_DIR / 'fonts' / 'MinecraftStandardBold.otf'), candidate
+                ) for candidate in range(max(1, estimate - 3), estimate + 4)),
+                key=lambda font: abs(font.render(
+                    '0123456789', False, (255, 255, 255)
+                ).get_bounding_rect().height - target_height),
+            )
+
+        tracking = max(1, round(size * 0.18))
+        if size not in self._number_cell_widths:
+            pixel_font = self._number_glyph_fonts[size]
+            digit_ink_width = max(
+                pixel_font.render(str(digit), False, (255, 255, 255))
+                .get_bounding_rect().width
+                for digit in range(10)
+            )
+            dot_ink_width = pixel_font.render(
+                '.', False, (255, 255, 255)
+            ).get_bounding_rect().width
+            self._number_cell_widths[size] = (
+                digit_ink_width + tracking,
+                max(regular_font.measure('.'), dot_ink_width + tracking),
+            )
+        digit_cell_width, dot_cell_width = self._number_cell_widths[size]
+        pieces = []
+        for part in re.split(r'(\d+(?:\.\d+)*)', value):
+            if not part:
+                continue
+            if re.fullmatch(r'\d+(?:\.\d+)*', part):
+                for character in part:
+                    key = (character, size, color)
+                    if key not in self._number_glyphs:
+                        full_glyph = centered_pixel_glyphs(
+                            pygame, self._number_glyph_fonts[size], character,
+                            (255, 255, 255),
+                        )
+                        bounds = full_glyph.get_bounding_rect()
+                        glyph = pygame.Surface(bounds.size, pygame.SRCALPHA)
+                        glyph.blit(full_glyph, (-bounds.left, -bounds.top))
+                        mask = pygame.mask.from_surface(glyph)
+                        image = PhotoImage(
+                            master=self.canvas,
+                            width=bounds.width,
+                            height=bounds.height,
+                        )
+                        for gy in range(glyph.get_height()):
+                            for gx in range(glyph.get_width()):
+                                if mask.get_at((gx, gy)):
+                                    image.put(color, (gx, gy))
+                        self._number_glyphs[key] = image
+                    image = self._number_glyphs[key]
+                    cell_width = dot_cell_width if character == '.' else digit_cell_width
+                    pieces.append(('image', image, cell_width, image.height()))
+            else:
+                pieces.append(('text', part, regular_font.measure(part), 0))
+
+        total_width = sum(piece[2] for piece in pieces)
+        left = x
+        if anchor == 'e':
+            left -= total_width
+        elif anchor == 'center':
+            left -= total_width / 2
+        ground_y = y + (regular_font.metrics('ascent') - regular_font.metrics('descent')) / 2
+        for kind, content, cell_width, _height in pieces:
+            cell_center = left + cell_width / 2
+            if kind == 'image':
+                self.canvas.create_image(
+                    cell_center, ground_y, image=content, anchor='s'
+                )
+            else:
+                self.canvas.create_text(
+                    cell_center,
+                    ground_y + regular_font.metrics('descent'),
+                    text=content, anchor='s', fill=color, font=regular_font,
+                )
+            left += cell_width
+
+    def damage_text(self, x, y, value, size, color, outline):
+        # Rasterize the bundled OTF through pygame, then display its native
+        # glyph pixels in Tk so both launchers use the same actual typeface.
+        import pygame
+        from tkinter import PhotoImage
+
+        if size not in self._damage_fonts:
+            pygame.font.init()
+            font_path = (ASSET_DIR / 'fonts' / 'MinecraftStandardBold.otf')
+            self._damage_fonts[size] = pygame.font.Font(str(font_path), max(1, round(size)))
+        key = (value, size)
+        if key not in self._damage_glyphs:
+            glyph = self._damage_fonts[size].render(value, False, (255, 255, 255))
+            mask = pygame.mask.from_surface(glyph)
+            ink = {
+                (px, py)
+                for py in range(glyph.get_height())
+                for px in range(glyph.get_width())
+                if mask.get_at((px, py))
+            }
+            edge = 1
+            border = {
+                (px + dx, py + dy)
+                for px, py in ink
+                for dx in range(-edge, edge + 1)
+                for dy in range(-edge, edge + 1)
+                if (px + dx, py + dy) not in ink
+            }
+            self._damage_glyphs[key] = (glyph.get_size(), ink, border)
+        (width, height), ink, border = self._damage_glyphs[key]
+        image = PhotoImage(master=self.canvas, width=width + 2, height=height + 2)
+        for px, py in border:
+            image.put(outline, (px + 1, py + 1))
+        for px, py in ink:
+            image.put(color, (px + 1, py + 1))
+        self.canvas.create_image(x, y, image=image, anchor='center')
+        self._damage_images.append(image)

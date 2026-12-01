@@ -1174,19 +1174,21 @@ class Interface:
                 continue
             progress = number.age / number.lifetime
             number_y = number.y - 20 - progress * 32
-            color = number.color if progress < 0.65 else (
-                '#b01010' if number.color == '#ff2020' else '#b5a47a'
-            )
-            size = 16 if progress < 0.2 else 14
-            for dx in (-0.5, 0, 0.5):
-                for dy in (-0.5, 0, 0.5):
-                    if dx or dy:
-                        self.text(number.x + dx, number_y + dy,
-                                  str(number.amount), size, '#05090d', 'center')
-            for dx, dy in ((-0.5, 0), (0.5, 0), (0, -0.5), (0, 0.5)):
-                self.text(number.x + dx, number_y + dy, str(number.amount),
-                          size, color, 'center')
-            self.text(number.x, number_y, str(number.amount), size, color, 'center')
+            transition = max(0.0, min(1.0, (progress - 0.12) / 0.88))
+            transition = transition * transition * (3 - 2 * transition)
+            color = self.blend_text_color(number.color, transition)
+            size = (16 - 1.8 * transition) * 0.8
+            self.canvas.damage_text(number.x, number_y, str(number.amount),
+                                    size, color, '#05090d')
+
+    @staticmethod
+    def blend_text_color(color, amount):
+        """Darken damage text continuously while preserving its original hue."""
+        channels = [int(color[index:index + 2], 16) for index in (1, 3, 5)]
+        return '#' + ''.join(
+            f'{round(channel * (1 - 0.55 * amount)):02x}'
+            for channel in channels
+        )
 
     def draw_crosshair(self):
         if self.endless_aim(*self.pointer) is None:

@@ -1,0 +1,13 @@
+Minecraft Standard Bold
+
+Typeface by Marek Polacek (CZghost), a faithful OpenType recreation of the
+Minecraft GUI font. This is an actual OTF typeface, not hand-drawn digits.
+
+The font package readme states: "License: CC PD". Dafont lists Minecraft
+Standard as Public Domain / GPL / OFL:
+https://www.dafont.com/minecraft.font?fpp=200&psize=s
+
+Font author: https://linktr.ee/theczghost
+Font file source: https://dl.dafont.com/dl/?f=minecraft_standard
+
+Bundled file: MinecraftStandardBold.otf
