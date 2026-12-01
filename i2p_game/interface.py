@@ -341,7 +341,7 @@ class Interface:
 
     def build_defense(self, kind):
         if self.game.tutorial_active and self.tutorial_step not in (TUTORIAL_PAD, TUTORIAL_BUILD):
-            self.game.message('請完成目前標示的練習', 'Complete the highlighted tutorial action')
+            self.game.message('請完成目前標示的練習', 'Complete the highlighted tutorial action', error=True)
             return
         self.game.selected_pad = self.prepare_focused_pad
         self.selected_defense_kind = kind
@@ -445,7 +445,7 @@ class Interface:
         self.prepare_selection_active = False
         if self.game.tutorial_active:
             if self.tutorial_step != TUTORIAL_START:
-                self.game.message('請先完成目前的教學步驟', 'Finish the current tutorial step first')
+                self.game.message('請先完成目前的教學步驟', 'Finish the current tutorial step first', error=True)
                 return
             self.start()
             self.game.message('教學完成，正式第一波開始',
@@ -542,12 +542,12 @@ class Interface:
         if game.phase != 'prepare':
             return
         if game.tutorial_active:
-            game.message('拆除功能會在正式遊戲開放', 'Dismantling is available in a live game')
+            game.message('拆除功能會在正式遊戲開放', 'Dismantling is available in a live game', error=True)
             return
         index = self.prepare_focused_pad
         tower = game.towers[index]
         if tower is None:
-            game.message('請先選擇已建造的設施', 'Select a built defense first')
+            game.message('請先選擇已建造的設施', 'Select a built defense first', error=True)
             return
         self.demolition_request = index, tower
         self.focused_button_index = 0
@@ -880,7 +880,7 @@ class Interface:
                     if placed:
                         self.game.message('已放置敵人', 'Enemy placed')
                     else:
-                        self.game.message('場上已有 Boss', 'A Boss is already active')
+                        self.game.message('場上已有 Boss', 'A Boss is already active', error=True)
             return
         for button_index in range(len(self.buttons) - 1, -1, -1):
             button = self.buttons[button_index]
@@ -1008,15 +1008,6 @@ class Interface:
                            '#54727c' if unlocked else '#765d39')
             self.pixel_frame((x - 24, y - 24, 48, 48), pad_fill, pad_outline,
                              step=7, rim=3 if focused_pad else 2)
-            if focused_pad and tower is not None:
-                defense = DEFENSES[tower.kind]
-                reach = tower_reach(defense, tower.upgrade_level, endless_mode)
-                if reach > 0:
-                    draw.circle(x, y, reach, None, outline='#ffffff', width=1)
-                if endless_mode and defense.mode == 'dog':
-                    pickup_radius = steak_loot_range(tower.upgrade_level, reach)
-                    if pickup_radius > 0:
-                        draw.circle(x, y, pickup_radius, None, outline=BLUE, width=1)
             if tower is None:
                 if unlocked:
                     self.text(x, y, str(index + 1), 17, MUTED, 'center')
@@ -1024,27 +1015,31 @@ class Interface:
                     self.text(x, y - 5, str(index + 1), 13, GOLD, 'center')
                     cost = game.pad_unlock_cost(index)
                     if cost is not None:
-                        self.text(x, y + 10, f'{cost[0]}P/{cost[1]}E', 8, MUTED, 'center')
-            else:
-                defense = DEFENSES[tower.kind]
-                pose_x, pose_y = posed_position(x, y, tower.attack_pose)
-                draw.sprite(defense.artwork, pose_x, pose_y + 22)
-                self.pixel_frame((x + 9, y - 25, 16, 16), FRAME_INSET,
-                                 defense.color, step=2, rim=1)
-                self.text(x + 17, y - 17, str(tower.upgrade_level), 10, TEXT, 'center')
-                if tower.locked:
-                    draw.circle(x, y, 30, '#141b20', outline=RED, width=3)
-                    self.text(x, y, 'X', 21, RED, 'center')
-                if defense.mode == 'wall' and tower.max_hp:
-                    self.bar(x - 24, y + 23, 48, 4, tower.hp / tower.max_hp, RED)
-                if tower.effect > 0 and defense.mode == 'stun':
-                    self.combat_fx.ring((x, y + 9), 29, '#f5b96a', gap=0.16, width=2)
-                elif (tower.effect > 0 and defense.mode == 'dog'
-                      and self.game.phase == 'combat'):
-                    self.combat_fx.bark(pose_x, pose_y, tower.effect / DOG_EFFECT_DURATION)
-                if tower.wait > 0 and tower.wait_total > 0:
-                    self.cooldown_ring(x, y, 27.5,
-                                       tower.wait / tower.wait_total, '#3a3a3a')
+                        self.text(x, y + 10, f'{cost[0]}/{cost[1]}', 8, MUTED, 'center')
+            elif not focused_pad:
+                self.draw_tower(x, y, tower)
+
+    def draw_tower(self, x, y, tower):
+        draw = self.canvas
+        defense = DEFENSES[tower.kind]
+        pose_x, pose_y = posed_position(x, y, tower.attack_pose)
+        draw.sprite(defense.artwork, pose_x, pose_y + 22)
+        self.pixel_frame((x + 9, y - 25, 16, 16), FRAME_INSET,
+                         defense.color, step=2, rim=1)
+        self.text(x + 17, y - 17, str(tower.upgrade_level), 10, TEXT, 'center')
+        if tower.locked:
+            draw.circle(x, y, 30, '#141b20', outline=RED, width=3)
+            self.text(x, y, 'X', 21, RED, 'center')
+        if defense.mode == 'wall' and tower.max_hp:
+            self.bar(x - 24, y + 23, 48, 4, tower.hp / tower.max_hp, RED)
+        if tower.effect > 0 and defense.mode == 'stun':
+            self.combat_fx.ring((x, y + 9), 29, '#f5b96a', gap=0.16, width=2)
+        elif (tower.effect > 0 and defense.mode == 'dog'
+              and self.game.phase == 'combat'):
+            self.combat_fx.bark(pose_x, pose_y, tower.effect / DOG_EFFECT_DURATION)
+        if tower.wait > 0 and tower.wait_total > 0:
+            self.cooldown_ring(x, y, 27.5,
+                               tower.wait / tower.wait_total, '#3a3a3a')
 
     def draw_entities(self, camera=None):
         draw, game = self.canvas, self.game
@@ -1148,6 +1143,21 @@ class Interface:
             self.bar(frog.x - 10, top - 5, 20, 4, frog.hp / frog.max_hp, GREEN, border=1)
         for projectile in game.projectiles:
             self.combat_fx.projectile(projectile)
+        if game.phase == 'prepare':
+            index = self.prepare_focused_pad
+            tower = game.towers[index]
+            if tower is not None:
+                x, y = self.visible_pads()[index]
+                defense = DEFENSES[tower.kind]
+                endless_mode = game.mode == 'endless'
+                reach = tower_reach(defense, tower.upgrade_level, endless_mode)
+                if endless_mode and defense.mode == 'dog':
+                    pickup_radius = steak_loot_range(tower.upgrade_level, reach)
+                    if pickup_radius > 0:
+                        draw.range_indicator(x, y, pickup_radius, BLUE)
+                if reach > 0:
+                    draw.range_indicator(x, y, reach, '#ffffff')
+                self.draw_tower(x, y, tower)
         x, y = game.player_x, game.player_y
         pose_x, pose_y = posed_position(x, y, game.player_attack_pose)
         sprite_top = pose_y - 77  # Defender sprite is 84 px tall with a 7 px foot offset.
@@ -2183,7 +2193,14 @@ class Interface:
         if game.phase in ('combat', 'prepare'):
             self.pixel_frame((20, 672, 1112, 36), PANEL)
             if game.notice_left > 0:
-                self.label(36, 690, *game.notice, 16, GOLD)
+                if not game.notice_error or int((2.6 - game.notice_left) / 0.25) % 2 == 0:
+                    text_color = GOLD
+                    if game.notice_error:
+                        message = self.word(*game.notice)
+                        width = min(1088, 16 * len(message) + 12)
+                        self.pixel_box((30, 676, width, 28), '#702f36', 3)
+                        text_color = '#fff3e8'
+                    self.label(36, 690, *game.notice, 16, text_color)
             else:
                 self.label(36, 690, '藍圈是守衛；敵人外觀表示種類，金圈表示暈眩。',
                            'Blue ring marks the defender; sprites show enemy types, gold means stunned.', 14, MUTED)

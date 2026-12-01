@@ -45,6 +45,9 @@ class WorldCanvas:
     def circle(self, x, y, *args, **style):
         self.canvas.circle(*self.screen_point(x, y), *args, **style)
 
+    def range_indicator(self, x, y, radius, color):
+        self.canvas.range_indicator(*self.screen_point(x, y), radius, color)
+
     def line(self, start, end, *args, **style):
         self.canvas.line(self.screen_point(*start), self.screen_point(*end), *args, **style)
 
@@ -53,6 +56,9 @@ class WorldCanvas:
 
     def text(self, x, y, *args):
         self.canvas.text(*self.screen_point(x, y), *args)
+
+    def damage_text(self, x, y, value, size, color, outline):
+        self.canvas.damage_text(*self.screen_point(x, y), value, size, color, outline)
 
     def image(self, name, x, y):
         self.canvas.image(name, *self.screen_point(x, y))

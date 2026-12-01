@@ -3,13 +3,67 @@
 from pathlib import Path
 from contextlib import contextmanager, nullcontext
 from itertools import groupby
+from math import isqrt
 import re
+from struct import pack
+from zlib import compress, crc32
 from .artwork import ARTWORK_FILES, ASSET_DIR, SPRITE_SIZES
 from .boss_club import club_position, rotate_pixels, snap_angle, split_club
 from . import defender_walk
 from .boss_walk import hip_row, leg_strips, motion
 from .config import HEIGHT, RENDER_SCALE, WIDTH
 from .endless_terrain import foreground_mask
+
+
+RANGE_FEATHER = 9
+RANGE_FILL_ALPHA = 33
+RANGE_EDGE_ALPHA = 183
+
+
+def _range_layers(radius, feather):
+    feather = max(1, min(radius, feather))
+    brightness = RANGE_EDGE_ALPHA - RANGE_FILL_ALPHA
+    return tuple((radius - inset, round(RANGE_FILL_ALPHA + brightness * (1 - inset / feather) ** 2))
+                 for inset in range(feather + 1))
+
+
+def _range_spans(bounds, layers):
+    left, top, width, height = bounds
+    right = left + width
+    for radius, opacity in layers:
+        squared = radius * radius
+        for y in range(max(top, -radius), min(top + height, radius + 1)):
+            half_width = isqrt(squared - y * y)
+            start, end = max(left, -half_width), min(right, half_width + 1)
+            if end > start:
+                yield start - left, y - top, end - start, opacity
+
+
+def _range_png(bounds, layers, rgb):
+    """Build a small indexed PNG whose palette entries encode opacity."""
+    _, _, width, height = bounds
+    stride = width + 1
+    scanlines = bytearray(stride * height)
+    for x, y, length, opacity in _range_spans(bounds, layers):
+        start = stride * y + x + 1
+        scanlines[start:start + length] = bytes((opacity,)) * length
+
+    def chunk(tag, data):
+        payload = tag + data
+        return pack('>I', len(data)) + payload + pack('>I', crc32(payload))
+
+    return b'\x89PNG\r\n\x1a\n' + b''.join((
+        chunk(b'IHDR', pack('>IIBBBBB', width, height, 8, 3, 0, 0, 0)),
+        chunk(b'PLTE', rgb * (RANGE_EDGE_ALPHA + 1)),
+        chunk(b'tRNS', bytes(range(RANGE_EDGE_ALPHA + 1))),
+        chunk(b'IDAT', compress(scanlines, 1)), chunk(b'IEND', b''),
+    ))
+
+
+def _cache_range(cache, key, image, area):
+    cache[key] = image, area
+    while len(cache) > 8 or sum(size for _, size in cache.values()) > 6_000_000:
+        del cache[next(iter(cache))]
 
 
 def centered_pixel_glyphs(pygame, font, value, color):
@@ -168,6 +222,8 @@ class PygameCanvas:
     def _rebuild_render_art(self):
         self.art = {}
         self.terrain_layers = {}
+        self.range_art = {}
+        self.range_scratch = None
         self.art_content_heights = {}
         self.boss_walk_art = {}
         self.defender_walk_art = {}
@@ -355,6 +411,53 @@ class PygameCanvas:
             self.pg.draw.circle(self.screen, outline, center, int(radius * self.scale),
                                 max(1, round(width * self.scale)))
 
+    def range_indicator(self, x, y, radius, color):
+        radius = round(radius * self.scale)
+        if radius <= 0:
+            return
+        cx, cy = round(x * self.scale), round(y * self.scale)
+        diameter = 2 * radius + 1
+        clip = self.screen.get_clip()
+        x0, y0 = max(clip.left, cx - radius), max(clip.top, cy - radius)
+        x1, y1 = min(clip.right, cx + radius + 1), min(clip.bottom, cy + radius + 1)
+        if x1 <= x0 or y1 <= y0:
+            return
+        feather = round(RANGE_FEATHER * self.scale)
+        rgb = tuple(self.pg.Color(color))[:3]
+        if radius <= 1000:
+            key = radius, feather, rgb
+            cached = self.range_art.pop(key, None)
+            if cached is not None:
+                self.range_art[key] = cached
+                overlay = cached[0]
+            else:
+                overlay = self.pg.Surface((diameter, diameter), self.pg.SRCALPHA)
+                self._paint_range(overlay, radius, feather, rgb, (-radius, -radius, diameter, diameter))
+                _cache_range(self.range_art, key, overlay, diameter * diameter)
+            self.screen.blit(overlay, (cx - radius, cy - radius))
+        else:
+            size = x1 - x0, y1 - y0
+            if self.range_scratch is None or self.range_scratch.get_size() != size:
+                self.range_scratch = self.pg.Surface(size, self.pg.SRCALPHA)
+            self.range_scratch.fill((0, 0, 0, 0))
+            crop = x0 - cx, y0 - cy, *size
+            self._paint_range(self.range_scratch, radius, feather, rgb, crop)
+            self.screen.blit(self.range_scratch, (x0, y0))
+
+    def _paint_range(self, overlay, radius, feather, color, crop):
+        left, top, width, height = crop
+        far_x = max(abs(left), abs(left + width - 1))
+        far_y = max(abs(top), abs(top + height - 1))
+        layers = _range_layers(radius, feather)
+        if far_x ** 2 + far_y ** 2 <= layers[-1][0] ** 2:
+            overlay.fill((*color, layers[-1][1]))
+        elif radius < 10_000:
+            for layer, opacity in layers:
+                self.pg.draw.circle(overlay, (*color, opacity), (-left, -top), layer)
+        else:
+            for x, y, span, opacity in _range_spans(crop, layers):
+                overlay.fill((*color, opacity), (x, y, span, 1))
+
     def line(self, start, end, color, width=1):
         start = (int(start[0] * self.scale), int(start[1] * self.scale))
         end = (int(end[0] * self.scale), int(end[1] * self.scale))
@@ -497,6 +600,8 @@ class TkCanvas:
         self.canvas = canvas
         self.art = {}
         self._damage_images = []
+        self.range_art = {}
+        self.range_frame_images = []
         self._damage_fonts = {}
         self._damage_glyphs = {}
         self._number_glyph_fonts = {}
@@ -531,6 +636,7 @@ class TkCanvas:
     def clear(self, color):
         self.canvas.delete('all')
         self._damage_images.clear()
+        self.range_frame_images.clear()
         self.canvas.configure(background=color)
 
     def world_clip(self, bounds):
@@ -750,6 +856,35 @@ class TkCanvas:
     def circle(self, x, y, radius, color, outline=None, width=1):
         self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius, fill=color or '',
                                 outline=outline or '', width=width)
+
+    def range_indicator(self, x, y, radius, color):
+        from tkinter import PhotoImage
+
+        radius = round(radius)
+        if radius <= 0:
+            return
+        cx, cy = round(x), round(y)
+        if radius <= 600:
+            diameter = 2 * radius + 1
+            crop = (-radius, -radius, diameter, diameter)
+        else:
+            left, top = max(0, cx - radius), max(0, cy - radius)
+            right = min(WIDTH, cx + radius + 1)
+            bottom = min(HEIGHT, cy + radius + 1)
+            if right <= left or bottom <= top:
+                return
+            crop = left - cx, top - cy, right - left, bottom - top
+        key = radius, crop, color
+        cached = self.range_art.pop(key, None)
+        if cached is None:
+            png = _range_png(crop, _range_layers(radius, RANGE_FEATHER), bytes.fromhex(color[1:]))
+            art = PhotoImage(master=self.canvas, data=png, format='png')
+            _cache_range(self.range_art, key, art, crop[2] * crop[3])
+        else:
+            self.range_art[key] = cached
+            art = cached[0]
+        self.range_frame_images.append(art)
+        self.canvas.create_image(cx + crop[0], cy + crop[1], image=art, anchor='nw')
 
     def line(self, start, end, color, width=1):
         self.canvas.create_line(*start, *end, fill=color, width=width)

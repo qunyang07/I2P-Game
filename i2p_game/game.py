@@ -112,6 +112,7 @@ class Game:
         ]
         self.notice = ('', '')
         self.notice_left = 0.0
+        self.notice_error = False
         self.loss_reason = ('', '')
         self.tutorial_active = False
         self.tutorial_moved = False
@@ -158,9 +159,10 @@ class Game:
             x, y = self.player_x + 54, self.player_y
             self.enemies.append(Enemy(0, x, y, 32, 32))
 
-    def message(self, chinese, english):
+    def message(self, chinese, english, *, error=False):
         self.notice = chinese, english
         self.notice_left = 2.6
+        self.notice_error = error
 
     def dev_set_wave(self, wave):
         """Restart the selected wave for developer testing."""
@@ -264,7 +266,7 @@ class Game:
 
     def spend(self, cost):
         if not self.can_afford(cost):
-            self.message('資源不足', 'Insufficient resources')
+            self.message('資源不足', 'Insufficient resources', error=True)
             return False
         self.parts -= cost[0]
         self.energy -= cost[1]
@@ -274,7 +276,7 @@ class Game:
         if self.phase != 'prepare':
             return
         if self.base_hp == MAX_BASE_HP:
-            self.message('禮堂耐久已滿', 'Auditorium durability is full')
+            self.message('禮堂耐久已滿', 'Auditorium durability is full', error=True)
             return
         if self.spend((REPAIR_COST, 0)):
             restored = min(REPAIR_HP, MAX_BASE_HP - self.base_hp)
@@ -289,7 +291,7 @@ class Game:
             self.unlock_pad(self.selected_pad)
             return
         if self.towers[self.selected_pad] is not None:
-            self.message('這個建造點已有防禦設施', 'This pad is already occupied')
+            self.message('這個建造點已有防禦設施', 'This pad is already occupied', error=True)
             return
         defense = DEFENSES[kind]
         if self.spend(defense.cost):
@@ -303,7 +305,7 @@ class Game:
         if self.phase != 'prepare' or cost is None:
             return
         if self.unlocked_pads[index]:
-            self.message('這個建造點已解鎖', 'This pad is already unlocked')
+            self.message('這個建造點已解鎖', 'This pad is already unlocked', error=True)
             return
         if self.spend(cost):
             self.unlocked_pads[index] = True
@@ -315,12 +317,12 @@ class Game:
             return
         tower = self.towers[self.selected_pad]
         if tower is None:
-            self.message('請先在這裡建造防禦設施', 'Build a defense on this pad first')
+            self.message('請先在這裡建造防禦設施', 'Build a defense on this pad first', error=True)
             return
         endless_mode = self.mode == 'endless'
         cost = tower_upgrade_cost(tower.upgrade_level, endless_mode)
         if cost is None:
-            self.message('這個設施已達最高等級', 'This defense is fully upgraded')
+            self.message('這個設施已達最高等級', 'This defense is fully upgraded', error=True)
         elif self.spend(cost):
             tower.upgrade_level += 1
             if DEFENSES[tower.kind].mode == 'wall':
