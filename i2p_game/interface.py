@@ -18,7 +18,10 @@ from .config import (
     PURPLE, RED, REPAIR_COST, REPAIR_HP, SIDE, TEXT, WIDTH,
     UPGRADE_COSTS,
 )
-from .endless_upgrades import steak_loot_range, tower_perk_text, tower_reach, tower_upgrade_cost
+from .endless_upgrades import (
+    PERK_LEVEL, steak_loot_range, tower_perk_text, tower_reach,
+    tower_upgrade_cost,
+)
 from .endless_terrain import draw_terrain
 from .endless_view import Camera, WorldCanvas, draw_minimap, minimap_bounds
 from .models import Button
@@ -110,11 +113,18 @@ class Interface:
     def word(self, chinese, english):
         return chinese if self.canvas.chinese else english
 
-    def text(self, x, y, value, size=18, color=TEXT, anchor='w'):
-        self.canvas.text(x, y, value, size, color, anchor)
+    def text(self, x, y, value, size=18, color=TEXT, anchor='w', latin_scale=1.0):
+        if latin_scale == 1.0:
+            self.canvas.text(x, y, value, size, color, anchor)
+        else:
+            self.canvas.text(x, y, value, size, color, anchor, latin_scale=latin_scale)
 
-    def label(self, x, y, chinese, english, size=18, color=TEXT, anchor='w'):
-        self.text(x, y, self.word(chinese, english), size, color, anchor)
+    def label(self, x, y, chinese, english, size=18, color=TEXT, anchor='w',
+              english_size=None, latin_scale=1.0):
+        if self.canvas.chinese:
+            self.text(x, y, chinese, size, color, anchor, latin_scale)
+        else:
+            self.text(x, y, english, english_size or size, color, anchor)
 
     def focus_outline_color(self):
         return (GOLD if int(self.focus_flash_elapsed / self.focus_flash_half_period) % 2 == 0
@@ -166,18 +176,36 @@ class Interface:
             self.focus_flash_target = target
 
     def button(self, x, y, width, height, title, action, accent=BLUE, primary=False,
-               size=16, selected_outline=False, hover_fill=True, *, subtitle=None):
+               size=16, selected_outline=False, hover_fill=True, *, subtitle=None,
+               subtitle_size=12, english_size=None, subtitle_english_size=None,
+               latin_scale=1.0, hotkey=None):
         bounds = (x, y, width, height)
         self.button_surface(bounds, accent, primary, selected_outline, hover_fill)
         text_y = y + height / 2
         color = BG if primary else TEXT
         offset = height / 6 if subtitle else 0
-        self.label(x + width / 2, text_y - offset,
-                   *title, size, color, 'center')
+        label_x = x + width / 2
+        if hotkey:
+            key_width = self.draw_button_keycap(x + 8, y, height, hotkey)
+            label_x = x + key_width + 16 + (width - key_width - 24) / 2
+            title = tuple(value.removeprefix(hotkey).strip() for value in title)
+        self.label(label_x, text_y - offset, *title, size, color, 'center',
+                   english_size=english_size, latin_scale=latin_scale)
         if subtitle:
-            self.label(x + width / 2, text_y + offset, *subtitle,
-                       12, color, 'center')
+            self.label(label_x, text_y + offset, *subtitle,
+                       subtitle_size, color, 'center',
+                       english_size=subtitle_english_size, latin_scale=latin_scale)
         self.buttons.append(Button(bounds, action))
+
+    def draw_button_keycap(self, x, y, button_height, key):
+        width = max(26, len(key) * 8 + 12)
+        height = min(24, button_height - 6)
+        top = y + (button_height - height) / 2
+        bounds = (x, top, width, height)
+        self.pixel_frame(bounds, '#1a2930', '#000000', step=2, rim=1)
+        self.label(x + width / 2, y + button_height / 2, key, key,
+                   10 if len(key) > 1 else 12, TEXT, 'center')
+        return width
 
     def button_surface(self, bounds, accent=BLUE, primary=False,
                        selected_outline=False, hover_fill=True):
@@ -194,15 +222,49 @@ class Interface:
                 '#34505a' if hover_fill and not primary
                 else self.brighten_color(fill)
             )
-        outline = (self.focus_outline_color() if focused else
-                   accent if hover or primary or selected_outline else FRAME_EDGE)
+        outline = (
+            self.focus_outline_color() if focused else
+            FRAME_EDGE if primary else
+            accent if hover or selected_outline else FRAME_EDGE
+        )
         self.pixel_frame(bounds, fill, outline, step=3, rim=3 if focused else 2)
         return index, focused, fill
 
     def speed_button(self, x, y, width, height):
         bounds = (x, y, width, height)
         self.button_surface(bounds, BLUE)
-        self.text(x + width / 2, y + height / 2, f'{self.game_speed:g}×', 14, TEXT, 'center')
+        arrow_count = self.game_speeds.index(self.game_speed) + 1
+        arrow_width, gap, pixel_size = 12, 3, 2
+        total_width = arrow_count * arrow_width + (arrow_count - 1) * gap
+        left = x + (width - total_width) / 2
+        center_y = y + 18
+        ascending = tuple(range(pixel_size, arrow_width + 1, pixel_size))
+        row_widths = ascending + tuple(reversed(ascending[:-1]))
+        arrow_cells = []
+        for index in range(arrow_count):
+            arrow_x = left + index * (arrow_width + gap)
+            cells = set()
+            for row, row_width in enumerate(row_widths):
+                for column in range(row_width // pixel_size):
+                    cells.add((row, column))
+            arrow_cells.append((arrow_x, cells))
+        for arrow_x, cells in arrow_cells:
+            top = center_y - len(row_widths) * pixel_size / 2
+            for row, column in cells:
+                for row_offset in (-1, 0, 1):
+                    for column_offset in (-1, 0, 1):
+                        if (row + row_offset, column + column_offset) not in cells:
+                            self.canvas.rect(
+                                arrow_x + (column + column_offset) * pixel_size,
+                                top + (row + row_offset) * pixel_size,
+                                pixel_size, pixel_size, FRAME_INK,
+                            )
+        for arrow_x, cells in arrow_cells:
+            top = center_y - len(row_widths) * pixel_size / 2
+            for row, column in cells:
+                self.canvas.rect(arrow_x + column * pixel_size,
+                                 top + row * pixel_size,
+                                 pixel_size, pixel_size, TEXT)
         self.text(x + width / 2, y + 36, 'Q', 10, MUTED, 'center')
         self.buttons.append(Button(bounds, self.cycle_game_speed))
 
@@ -1245,9 +1307,14 @@ class Interface:
         game = self.game
         if self.battle_camera is None or game.phase in ('title', 'help', 'encyclopedia'):
             return
+        enemy_positions = (
+            (enemy.x, enemy.y) for enemy in game.enemies
+            if enemy.hp > 0 and not ENEMY_KINDS[enemy.kind].boss
+        )
         boss_positions = ((enemy.x, enemy.y) for enemy in self.living_bosses())
         draw_minimap(self.canvas, self.battle_camera.viewport, game.field,
-                     (game.player_x, game.player_y), game.base, boss_positions)
+                     (game.player_x, game.player_y), game.base,
+                     enemy_positions, boss_positions, game.drops)
 
     def cover_outside_field(self):
         """Cover any entity artwork drawn beyond the battlefield rectangle."""
@@ -1322,11 +1389,17 @@ class Interface:
     def draw_hud(self):
         draw, game = self.canvas, self.game
         self.pixel_frame((20, 18, 1112, 72), PANEL, step=6, rim=3)
-        for x in (317, 528, 751):
+        for x in (317, 528):
             draw.rect(x, 30, 2, 48, FRAME_INK)
             draw.rect(x + 2, 33, 1, 42, FRAME_EDGE)
         self.label(37, 42, '大禮堂防衛戰', 'AUDITORIUM DEFENSE', 22)
         self.label(38, 68, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 12, MUTED)
+        if game.mode == 'endless':
+            self.label(278, 53, f'第 {game.wave + 1} 波', f'WAVE {game.wave + 1}',
+                       14, TEXT, 'center')
+        else:
+            self.label(278, 39, '波次', 'WAVE', 12, MUTED, 'center')
+            self.text(278, 65, f'{game.wave + 1}/{len(game.waves)}', 16, TEXT, 'center')
         self.label(338, 39, '守衛生命', 'DEFENDER HP', 14, BLUE)
         self.text(510, 39, f'{game.player_hp} / {game.max_player_hp}', 15, TEXT, 'e')
         self.pixel_meter(338, 55, 172, 17, game.player_hp / game.max_player_hp,
@@ -1335,12 +1408,6 @@ class Interface:
         self.text(742, 39, f'{game.base_hp} / {MAX_BASE_HP}', 15, TEXT, 'e')
         self.pixel_meter(548, 55, 194, 17, game.base_hp / MAX_BASE_HP,
                          AUDITORIUM_METER, segments=10)
-        if game.mode == 'endless':
-            self.label(760, 39, '無限波', 'ENDLESS', 11, MUTED)
-            self.text(760, 65, str(game.wave + 1), 20)
-        else:
-            self.label(760, 39, '波次', 'WAVE', 14, MUTED)
-            self.text(760, 65, f'{game.wave + 1} / {len(game.waves)}', 20)
         self.draw_resource_counter(813, ('零件', 'PARTS'), game.parts, energy=False)
         self.draw_resource_counter(900, ('能量', 'ENERGY'), game.energy, energy=True)
         if game.phase in ('combat', 'prepare'):
@@ -1494,10 +1561,10 @@ class Interface:
                     active_defense = focus
             if active_defense is not None:
                 self.draw_defense_tooltip(active_defense)
-        self.button(868, 461, 246, 30,
-                    (f'R  修理禮堂   {REPAIR_COST} 零件',
-                     f'R  Repair auditorium   {REPAIR_COST}P'),
-                    game.repair, GREEN, True, size=13)
+        self.button(868, 461, 246, 50,
+                    (f'修理禮堂   {REPAIR_COST} 零件',
+                     f'Repair auditorium   {REPAIR_COST}P'),
+                    game.repair, GREEN, True, size=13, hotkey='R')
         self.draw_tower_upgrade_button(tower, endless_mode)
         self.button(868, 570, 246, 30, ('Del  拆除選取設施', 'Del  Dismantle defense'),
                     self.ask_demolition, RED, size=13,
@@ -1513,33 +1580,55 @@ class Interface:
             start_title = ('Backspace  開始下一波', 'Backspace  Start next wave')
         self.button(868, 606, 246, 44, start_title, self.start_next_wave,
                     NIGHT_ALERT_EDGE if night_pending else RED, True, size=14,
-                    subtitle=('夜晚事件即將開始', 'Night event ahead') if night_pending else None)
+                    subtitle=('夜晚事件即將開始', 'Night event ahead') if night_pending else None,
+                    hotkey='Backspace')
 
     def draw_tower_upgrade_button(self, tower, endless_mode):
-        bounds = (868, 497, 246, 67)
+        bounds = (868, 517, 246, 50)
         upgrade = self.game.upgrade_tower
         if tower is None:
-            title = ('U  升級選取設施', 'U  Upgrade selected defense')
-            self.button(*bounds, title, upgrade, BLUE, True)
+            title = ('U  升級選取設施', 'U  Upgrade defense')
+            self.button(*bounds, title, upgrade, BLUE, True, size=14,
+                        english_size=17, latin_scale=1.4, hotkey='U')
             return
         cost = tower_upgrade_cost(tower.upgrade_level, endless=endless_mode)
         if cost is None:
             title = (f'U  已達到最大等級 Lv.{tower.upgrade_level}',
                      f'U  Max level reached: Lv.{tower.upgrade_level}')
-            self.button(*bounds, title, upgrade, BLUE, True, size=15)
+            self.button(*bounds, title, upgrade, BLUE, True, size=14,
+                        english_size=16, latin_scale=1.4, hotkey='U')
             return
 
         level = tower.upgrade_level + 1
         title = (f'U  升級至 Lv.{level}', f'U  Upgrade to Lv.{level}')
         price = (f'{cost[0]} 零件   {cost[1]} 能量', f'{cost[0]} parts   {cost[1]} energy')
         if not endless_mode:
-            self.button(*bounds, title, upgrade, BLUE, True, subtitle=price)
+            self.button(*bounds, title, upgrade, BLUE, True, size=14,
+                        subtitle=price, subtitle_size=14, english_size=16,
+                        subtitle_english_size=16, latin_scale=1.4, hotkey='U')
             return
 
         self.button_surface(bounds, BLUE, True)
-        self.label(991, 512, *title, 16, BG, 'center')
-        self.label(991, 532, *price, 13, BG, 'center')
-        self.label(991, 550, *tower_perk_text(DEFENSES[tower.kind], level), 14, BG, 'center')
+        key_width = self.draw_button_keycap(bounds[0] + 8, bounds[1], bounds[3], 'U')
+        label_x = bounds[0] + key_width + 16 + (bounds[2] - key_width - 24) / 2
+        title = tuple(value.removeprefix('U').strip() for value in title)
+        definition = DEFENSES[tower.kind]
+        unlocks_perk = (
+            tower.upgrade_level < PERK_LEVEL <= level
+            and definition.mode in {'wall', 'dog', 'egg', 'trap'}
+        )
+        if unlocks_perk:
+            self.label(label_x, 527, *title, 13, BG, 'center', english_size=16,
+                       latin_scale=1.4)
+            self.label(label_x, 542, *price, 13, BG, 'center', english_size=16,
+                       latin_scale=1.4)
+            self.label(label_x, 556, *tower_perk_text(definition, level),
+                       13, BG, 'center', english_size=16, latin_scale=1.4)
+        else:
+            self.label(label_x, 535, *title, 13, BG, 'center', english_size=16,
+                       latin_scale=1.4)
+            self.label(label_x, 551, *price, 13, BG, 'center', english_size=16,
+                       latin_scale=1.4)
         self.buttons.append(Button(bounds, upgrade))
 
     def draw_night_alert(self, wave):

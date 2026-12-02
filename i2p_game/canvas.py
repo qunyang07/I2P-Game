@@ -6,6 +6,7 @@ from itertools import groupby
 from math import isqrt
 import re
 from struct import pack
+from unicodedata import east_asian_width
 from zlib import compress, crc32
 from .artwork import ARTWORK_FILES, ASSET_DIR, SPRITE_SIZES
 from .boss_club import club_position, rotate_pixels, snap_angle, split_club
@@ -84,6 +85,24 @@ def centered_pixel_glyphs(pygame, font, value, color):
     return result
 
 
+def split_font_runs(value):
+    """Use the T-source build for CJK glyphs and standard Unifont for Latin."""
+    runs = []
+    for character in value:
+        family = 'cjk' if east_asian_width(character) in {'W', 'F'} else 'latin'
+        if runs and runs[-1][0] == family:
+            runs[-1] = family, runs[-1][1] + character
+        else:
+            runs.append((family, character))
+    return runs
+
+
+def _bold_pixel_font(pygame, path, size):
+    font = pygame.font.Font(str(path), size)
+    font.set_bold(True)
+    return font
+
+
 class PygameCanvas:
     def __init__(self, pygame, screen):
         self.pg = pygame
@@ -104,23 +123,15 @@ class PygameCanvas:
         self.terrain_mask = None
         self._rebuild_render_art()
 
-        self.font_file = (
-            Path(__file__).resolve().parent.parent
-            / 'assets'
-            / 'fonts'
-            / 'NotoSansTC.ttf'
-        )
-
-        if not self.font_file.is_file():
-            raise FileNotFoundError(
-                f'找不到中文字型：{self.font_file}'
-            )
-
-        self.font_file = str(self.font_file)
-        self.damage_font_file = str(
-            Path(__file__).resolve().parent.parent
-            / 'assets' / 'fonts' / 'MinecraftStandardBold.otf'
-        )
+        font_dir = Path(__file__).resolve().parent.parent / 'assets' / 'fonts'
+        self.font_files = {
+            'latin': str(font_dir / 'unifont-18.0.02.otf'),
+            'cjk': str(font_dir / 'unifont_t-18.0.02.otf'),
+        }
+        for family, path in self.font_files.items():
+            if not Path(path).is_file():
+                raise FileNotFoundError(f'找不到 {family} Unifont 字型：{path}')
+        self.damage_font_file = self.font_files['latin']
         self.chinese = True
         self.fonts = {}
         self.damage_fonts = {}
@@ -129,7 +140,7 @@ class PygameCanvas:
         self.portrait_cache = {}
 
         # 測試字型能否正常渲染中文字
-        test_font = pygame.font.Font(self.font_file, round(20 * self.scale))
+        test_font = pygame.font.Font(self.font_files['cjk'], round(20 * self.scale))
         test_surface = test_font.render(
             "清大大禮堂", True, (255, 255, 255)
         )
@@ -473,16 +484,11 @@ class PygameCanvas:
                 self.screen, outline, points, max(1, round(self.scale))
             )
 
-    def text(self, x, y, value, size, color, anchor):
+    def text(self, x, y, value, size, color, anchor, latin_scale=1.0):
         if re.search(r'\d', value):
-            self._mixed_numeric_text(x, y, value, size, color, anchor)
+            self._mixed_numeric_text(x, y, value, size, color, anchor, latin_scale)
             return
-        if size not in self.fonts:
-            self.fonts[size] = self.pg.font.Font(
-                self.font_file, max(1, round(size * self.scale))
-            )
-
-        surface = self.fonts[size].render(value, True, color)
+        surface = self._regular_surface(value, size, color, latin_scale)
         box = surface.get_rect()
         setattr(
             box,
@@ -491,31 +497,61 @@ class PygameCanvas:
         )
         self.screen.blit(surface, box)
 
-    def _mixed_numeric_text(self, x, y, value, size, color, anchor):
+    def _regular_font(self, size, family):
         pixel_size = max(1, round(size * self.scale))
-        if size not in self.fonts:
-            self.fonts[size] = self.pg.font.Font(
-                self.font_file, pixel_size
-            )
-        regular_font = self.fonts[size]
-        adjacent_letters = ''.join(
+        key = pixel_size, family
+        if key not in self.fonts:
+            self.fonts[key] = self.pg.font.Font(self.font_files[family], pixel_size)
+            if family == 'latin':
+                self.fonts[key].set_bold(True)
+        return self.fonts[key]
+
+    def _regular_surface(self, value, size, color, latin_scale=1.0):
+        runs = split_font_runs(value)
+        rendered = []
+        for family, part in runs:
+            font_size = size * latin_scale if family == 'latin' else size
+            font = self._regular_font(font_size, family)
+            rendered.append((font, font.render(part, False, color)))
+        ascent = max((font.get_ascent() for font, _ in rendered), default=0)
+        descent = max((font.get_descent() for font, _ in rendered), default=0)
+        surface = self.pg.Surface((max(1, sum(glyph.get_width() for _, glyph in rendered)),
+                                   max(1, ascent - descent)), self.pg.SRCALPHA)
+        cursor = 0
+        for font, glyph in rendered:
+            surface.blit(glyph, (cursor, ascent - font.get_ascent()))
+            cursor += glyph.get_width()
+        return surface
+
+    def _mixed_numeric_text(self, x, y, value, size, color, anchor, latin_scale=1.0):
+        pixel_size = max(1, round(size * self.scale))
+        latin_letters = ''.join(
             character for character in value
             if not character.isdigit() and character.isalpha()
+            and east_asian_width(character) not in {'W', 'F'}
         )
-        reference_text = adjacent_letters or '0123456789'
+        cjk_letters = ''.join(
+            character for character in value
+            if not character.isdigit() and character.isalpha()
+            and east_asian_width(character) in {'W', 'F'}
+        )
+        reference_text = latin_letters or cjk_letters or '0123456789'
+        reference_family = 'latin' if latin_letters else 'cjk'
+        reference_size = size * latin_scale if latin_letters else size
+        regular_font = self._regular_font(reference_size, reference_family)
         target_height = regular_font.render(
-            reference_text, True, color
+            reference_text, False, color
         ).get_bounding_rect().height
         font_key = (pixel_size, target_height)
         if font_key not in self.number_fonts:
-            reference = self.pg.font.Font(self.damage_font_file, pixel_size)
+            reference = _bold_pixel_font(self.pg, self.damage_font_file, pixel_size)
             reference_height = max(1, reference.render(
                 '0123456789', False, color
             ).get_bounding_rect().height)
             estimate = max(1, round(pixel_size * target_height / reference_height))
             candidates = range(max(1, estimate - 3), estimate + 4)
             self.number_fonts[font_key] = min(
-                (self.pg.font.Font(self.damage_font_file, candidate)
+                (_bold_pixel_font(self.pg, self.damage_font_file, candidate)
                  for candidate in candidates),
                 key=lambda font: abs(font.render(
                     '0123456789', False, color
@@ -549,8 +585,11 @@ class PygameCanvas:
                     cell_width = dot_cell_width if character == '.' else digit_cell_width
                     pieces.append((surface, cell_width, True))
             else:
-                surface = regular_font.render(part, True, color)
-                pieces.append((surface, regular_font.size(part)[0], False))
+                for family, run in split_font_runs(part):
+                    font_size = size * latin_scale if family == 'latin' else size
+                    font = self._regular_font(font_size, family)
+                    surface = font.render(run, False, color)
+                    pieces.append((surface, font.size(run)[0], False))
 
         total_width = sum(cell_width for _, cell_width, _ in pieces)
         left = int(x * self.scale)
@@ -558,7 +597,7 @@ class PygameCanvas:
             left -= total_width
         elif anchor == 'center':
             left -= total_width // 2
-        reference = regular_font.render(value, True, color)
+        reference = self._regular_surface(value, size, color, latin_scale)
         reference_rect = reference.get_rect(center=(int(x * self.scale), int(y * self.scale)))
         ground_y = reference_rect.top + reference.get_bounding_rect().bottom
         for piece, cell_width, pixel_glyph in pieces:
@@ -571,7 +610,8 @@ class PygameCanvas:
     def damage_text(self, x, y, value, size, color, outline):
         pixel_size = max(1, round(size * self.scale))
         if pixel_size not in self.damage_fonts:
-            self.damage_fonts[pixel_size] = self.pg.font.Font(
+            self.damage_fonts[pixel_size] = _bold_pixel_font(
+                self.pg,
                 self.damage_font_file, pixel_size
             )
         glyph = self.damage_fonts[pixel_size].render(value, False, color)
@@ -608,6 +648,7 @@ class TkCanvas:
         self._number_cell_widths = {}
         self._regular_fonts = {}
         self._number_glyphs = {}
+        self._text_images = {}
         # Tk's built-in photo reader needs the bundled PNG versions.
         paths = dict(ARTWORK_FILES)
         paths['auditorium_title'] = paths['auditorium_title'].with_name('auditorium_title.png')
@@ -626,12 +667,7 @@ class TkCanvas:
         self.boss_bounds = None
         self.boss_club_parts = None
         self.boss_club_art = {}
-        available = set(families)
-        preferred = ('Microsoft JhengHei UI', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans CJK TC', 'WenQuanYi Zen Hei')
-        self.family = next((name for name in preferred if name in available), None)
-        self.chinese = self.family is not None
-        if not self.family:
-            self.family = 'TkDefaultFont'
+        self.chinese = True  # Chinese glyphs come from the bundled Unifont T font.
 
     def clear(self, color):
         self.canvas.delete('all')
@@ -893,36 +929,105 @@ class TkCanvas:
         coords = [coord for point in points for coord in point]
         self.canvas.create_polygon(*coords, fill=color, outline=outline or '')
 
-    def text(self, x, y, value, size, color, anchor):
+    def text(self, x, y, value, size, color, anchor, latin_scale=1.0):
         if re.search(r'\d', value):
-            self._mixed_numeric_text(x, y, value, size, color, anchor)
+            self._mixed_numeric_text(x, y, value, size, color, anchor, latin_scale)
             return
-        self.canvas.create_text(x, y, text=value, anchor=anchor, fill=color, font=(self.family, -size))
-
-    def _mixed_numeric_text(self, x, y, value, size, color, anchor):
         import pygame
-        from tkinter import PhotoImage, font as tkfont
 
-        if size not in self._regular_fonts:
-            self._regular_fonts[size] = tkfont.Font(
-                root=self.canvas, family=self.family, size=-size
-            )
-        regular_font = self._regular_fonts[size]
-        if size not in self._damage_fonts:
+        pygame.font.init()
+        key = (value, size, color, latin_scale)
+        if key not in self._text_images:
+            surface = self._regular_surface(pygame, value, size, color, latin_scale)
+            self._text_images[key] = self._photo_from_surface(surface)
+        self.canvas.create_image(
+            x, y, image=self._text_images[key],
+            anchor={'w': 'w', 'e': 'e', 'center': 'center'}[anchor],
+        )
+
+    def _regular_font(self, pygame, size, family):
+        pixel_size = max(1, round(size))
+        key = (pixel_size, family)
+        if key not in self._regular_fonts:
             pygame.font.init()
-            self._damage_fonts[size] = pygame.font.Font(
-                str(ASSET_DIR / 'fonts' / 'MinecraftStandardBold.otf'), max(1, round(size))
+            filename = ('unifont_t-18.0.02.otf' if family == 'cjk'
+                        else 'unifont-18.0.02.otf')
+            self._regular_fonts[key] = pygame.font.Font(
+                str(ASSET_DIR / 'fonts' / filename), pixel_size
             )
-        if size not in self._number_glyph_fonts:
-            target_height = regular_font.metrics('ascent')
+            if family == 'latin':
+                self._regular_fonts[key].set_bold(True)
+        return self._regular_fonts[key]
+
+    def _regular_surface(self, pygame, value, size, color, latin_scale=1.0):
+        rendered = []
+        for family, part in split_font_runs(value):
+            font_size = size * latin_scale if family == 'latin' else size
+            font = self._regular_font(pygame, font_size, family)
+            rendered.append((font, font.render(part, False, color)))
+        ascent = max((font.get_ascent() for font, _ in rendered), default=0)
+        descent = max((font.get_descent() for font, _ in rendered), default=0)
+        surface = pygame.Surface(
+            (max(1, sum(glyph.get_width() for _, glyph in rendered)),
+             max(1, ascent - descent)), pygame.SRCALPHA
+        )
+        cursor = 0
+        for font, glyph in rendered:
+            surface.blit(glyph, (cursor, ascent - font.get_ascent()))
+            cursor += glyph.get_width()
+        return surface
+
+    def _photo_from_surface(self, surface, crop_to_ink=False):
+        from tkinter import PhotoImage
+
+        bounds = surface.get_bounding_rect()
+        if crop_to_ink and bounds.width and bounds.height:
+            surface = surface.subsurface(bounds).copy()
+        image = PhotoImage(
+            master=self.canvas, width=surface.get_width(), height=surface.get_height()
+        )
+        for py in range(surface.get_height()):
+            for px in range(surface.get_width()):
+                red, green, blue, alpha = surface.get_at((px, py))
+                if alpha:
+                    image.put(f'#{red:02x}{green:02x}{blue:02x}', (px, py))
+        return image
+
+    def _mixed_numeric_text(self, x, y, value, size, color, anchor, latin_scale=1.0):
+        import pygame
+
+        pygame.font.init()
+        latin_letters = ''.join(
+            character for character in value
+            if not character.isdigit() and character.isalpha()
+            and east_asian_width(character) not in {'W', 'F'}
+        )
+        cjk_letters = ''.join(
+            character for character in value
+            if not character.isdigit() and character.isalpha()
+            and east_asian_width(character) in {'W', 'F'}
+        )
+        reference_text = latin_letters or cjk_letters or '0123456789'
+        reference_family = 'latin' if latin_letters else 'cjk'
+        reference_size = size * latin_scale if latin_letters else size
+        regular_font = self._regular_font(pygame, reference_size, reference_family)
+        target_height = regular_font.render(
+            reference_text, False, color
+        ).get_bounding_rect().height
+        if size not in self._damage_fonts:
+            self._damage_fonts[size] = _bold_pixel_font(
+                pygame, ASSET_DIR / 'fonts' / 'unifont-18.0.02.otf', max(1, round(size))
+            )
+        font_key = (size, target_height)
+        if font_key not in self._number_glyph_fonts:
             reference = self._damage_fonts[size]
             reference_height = max(1, reference.render(
                 '0123456789', False, (255, 255, 255)
             ).get_bounding_rect().height)
             estimate = max(1, round(size * target_height / reference_height))
-            self._number_glyph_fonts[size] = min(
-                (pygame.font.Font(
-                    str(ASSET_DIR / 'fonts' / 'MinecraftStandardBold.otf'), candidate
+            self._number_glyph_fonts[font_key] = min(
+                (_bold_pixel_font(
+                    pygame, ASSET_DIR / 'fonts' / 'unifont-18.0.02.otf', candidate
                 ) for candidate in range(max(1, estimate - 3), estimate + 4)),
                 key=lambda font: abs(font.render(
                     '0123456789', False, (255, 255, 255)
@@ -930,8 +1035,8 @@ class TkCanvas:
             )
 
         tracking = max(1, round(size * 0.18))
-        if size not in self._number_cell_widths:
-            pixel_font = self._number_glyph_fonts[size]
+        if font_key not in self._number_cell_widths:
+            pixel_font = self._number_glyph_fonts[font_key]
             digit_ink_width = max(
                 pixel_font.render(str(digit), False, (255, 255, 255))
                 .get_bounding_rect().width
@@ -940,42 +1045,41 @@ class TkCanvas:
             dot_ink_width = pixel_font.render(
                 '.', False, (255, 255, 255)
             ).get_bounding_rect().width
-            self._number_cell_widths[size] = (
+            self._number_cell_widths[font_key] = (
                 digit_ink_width + tracking,
-                max(regular_font.measure('.'), dot_ink_width + tracking),
+                max(regular_font.size('.')[0], dot_ink_width + tracking),
             )
-        digit_cell_width, dot_cell_width = self._number_cell_widths[size]
+        digit_cell_width, dot_cell_width = self._number_cell_widths[font_key]
         pieces = []
         for part in re.split(r'(\d+(?:\.\d+)*)', value):
             if not part:
                 continue
             if re.fullmatch(r'\d+(?:\.\d+)*', part):
                 for character in part:
-                    key = (character, size, color)
+                    key = (character, font_key, color)
                     if key not in self._number_glyphs:
                         full_glyph = centered_pixel_glyphs(
-                            pygame, self._number_glyph_fonts[size], character,
+                            pygame, self._number_glyph_fonts[font_key], character,
                             (255, 255, 255),
                         )
-                        bounds = full_glyph.get_bounding_rect()
-                        glyph = pygame.Surface(bounds.size, pygame.SRCALPHA)
-                        glyph.blit(full_glyph, (-bounds.left, -bounds.top))
-                        mask = pygame.mask.from_surface(glyph)
-                        image = PhotoImage(
-                            master=self.canvas,
-                            width=bounds.width,
-                            height=bounds.height,
+                        self._number_glyphs[key] = self._photo_from_surface(
+                            full_glyph, crop_to_ink=True
                         )
-                        for gy in range(glyph.get_height()):
-                            for gx in range(glyph.get_width()):
-                                if mask.get_at((gx, gy)):
-                                    image.put(color, (gx, gy))
-                        self._number_glyphs[key] = image
                     image = self._number_glyphs[key]
                     cell_width = dot_cell_width if character == '.' else digit_cell_width
                     pieces.append(('image', image, cell_width, image.height()))
             else:
-                pieces.append(('text', part, regular_font.measure(part), 0))
+                for family, run in split_font_runs(part):
+                    font_size = size * latin_scale if family == 'latin' else size
+                    font = self._regular_font(pygame, font_size, family)
+                    key = (run, size, color, family, round(font_size, 2))
+                    if key not in self._text_images:
+                        surface = font.render(run, False, color)
+                        self._text_images[key] = self._photo_from_surface(
+                            surface, crop_to_ink=True
+                        )
+                    image = self._text_images[key]
+                    pieces.append(('image', image, font.size(run)[0], image.height()))
 
         total_width = sum(piece[2] for piece in pieces)
         left = x
@@ -983,19 +1087,14 @@ class TkCanvas:
             left -= total_width
         elif anchor == 'center':
             left -= total_width / 2
-        ground_y = y + (regular_font.metrics('ascent') - regular_font.metrics('descent')) / 2
-        for kind, content, cell_width, _height in pieces:
+        reference = self._regular_surface(pygame, value, size, color, latin_scale)
+        reference_rect = reference.get_rect(center=(round(x), round(y)))
+        ground_y = reference_rect.top + reference.get_bounding_rect().bottom
+        for _kind, content, cell_width, _height in pieces:
             cell_center = left + cell_width / 2
-            if kind == 'image':
-                self.canvas.create_image(
-                    cell_center, ground_y, image=content, anchor='s'
-                )
-            else:
-                self.canvas.create_text(
-                    cell_center,
-                    ground_y + regular_font.metrics('descent'),
-                    text=content, anchor='s', fill=color, font=regular_font,
-                )
+            self.canvas.create_image(
+                cell_center, ground_y, image=content, anchor='s'
+            )
             left += cell_width
 
     def damage_text(self, x, y, value, size, color, outline):
@@ -1006,8 +1105,10 @@ class TkCanvas:
 
         if size not in self._damage_fonts:
             pygame.font.init()
-            font_path = (ASSET_DIR / 'fonts' / 'MinecraftStandardBold.otf')
-            self._damage_fonts[size] = pygame.font.Font(str(font_path), max(1, round(size)))
+            font_path = ASSET_DIR / 'fonts' / 'unifont-18.0.02.otf'
+            self._damage_fonts[size] = _bold_pixel_font(
+                pygame, font_path, max(1, round(size))
+            )
         key = (value, size)
         if key not in self._damage_glyphs:
             glyph = self._damage_fonts[size].render(value, False, (255, 255, 255))

@@ -54,8 +54,8 @@ class WorldCanvas:
     def polygon(self, points, *args, **style):
         self.canvas.polygon([self.screen_point(*point) for point in points], *args, **style)
 
-    def text(self, x, y, *args):
-        self.canvas.text(*self.screen_point(x, y), *args)
+    def text(self, x, y, *args, **style):
+        self.canvas.text(*self.screen_point(x, y), *args, **style)
 
     def damage_text(self, x, y, value, size, color, outline):
         self.canvas.damage_text(*self.screen_point(x, y), value, size, color, outline)
@@ -82,12 +82,15 @@ def minimap_bounds(viewport):
     return viewport[0] + 8, viewport[1] + 8, 140, 109
 
 
-def draw_minimap(canvas, viewport, field, player, base, bosses=()):
+def draw_minimap(canvas, viewport, field, player, base, enemies=(), bosses=(), drops=()):
     x, y, width, height = minimap_bounds(viewport)
     left, top, world_width, world_height = field
-    scale = min((width - 16) / world_width, (height - 39) / world_height)
+    inset = 5
+    scale = min((width - inset * 2) / world_width,
+                (height - inset * 2) / world_height)
     chart_width, chart_height = world_width * scale, world_height * scale
-    chart_left, chart_top = x + (width - chart_width) / 2, y + 18 + (height - 38 - chart_height) / 2
+    chart_left = x + (width - chart_width) / 2
+    chart_top = y + (height - chart_height) / 2
 
     def marker(point):
         return (chart_left + (point[0] - left) * scale,
@@ -103,22 +106,26 @@ def draw_minimap(canvas, viewport, field, player, base, bosses=()):
     canvas.line((x, y + 1), (x, y + height - 2), '#768d86')
     canvas.line((x + 1, y + height - 1), (x + width - 2, y + height - 1), '#162d32')
     canvas.line((x + width - 1, y + 1), (x + width - 1, y + height - 2), '#162d32')
-    canvas.text(x + 8, y + 9, '小地圖' if canvas.chinese else 'Minimap', 11, '#cfe5db', 'w')
     canvas.rect(chart_left, chart_top, chart_width, chart_height, '#31463d')
     diamond(*marker(base), 5, '#9fe58d')
     px, py = marker(player)
     canvas.rect(px - 3, py - 3, 7, 7, '#b8efff', outline='#284d65')
+    parts_color = '#ffd181'
+    energy_color = '#c9b3ff'
+    for drop in drops:
+        dx, dy = marker((drop.x, drop.y))
+        color = energy_color if drop.energy else parts_color
+        canvas.rect(dx - 2, dy - 2, 4, 4, color, outline='#17232b')
+    enemy_color = '#f2a65a'
+    for enemy in enemies:
+        ex, ey = marker(enemy)
+        ex = min(max(ex, chart_left + 2), chart_left + chart_width - 2)
+        ey = min(max(ey, chart_top + 2), chart_top + chart_height - 2)
+        canvas.circle(ex, ey, 2, enemy_color, outline='#3a281b')
     boss_color = '#ff716b'
     boss_outline = '#431d25'
     for boss in bosses:
         bx, by = marker(boss)
         bx = min(max(bx, chart_left + 3), chart_left + chart_width - 3)
         by = min(max(by, chart_top + 3), chart_top + chart_height - 3)
-        canvas.circle(bx, by, 3, boss_color, outline=boss_outline)
-    legend_y = y + height - 10
-    canvas.rect(x + 8, legend_y - 2, 5, 5, '#a7edff', outline='#284d65')
-    canvas.text(x + 16, legend_y, '守衛' if canvas.chinese else 'Player', 10, '#e4f2ef', 'w')
-    diamond(x + 56, legend_y, 4, '#9fe58d')
-    canvas.text(x + 64, legend_y, '禮堂' if canvas.chinese else 'Hall', 10, '#e4f2ef', 'w')
-    canvas.circle(x + 101, legend_y, 3, boss_color, outline=boss_outline)
-    canvas.text(x + 109, legend_y, 'Boss', 10, '#e4f2ef', 'w')
+        diamond(bx, by, 4, boss_color)

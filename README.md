@@ -11,7 +11,7 @@ python -m pip install pygame
 python main.py
 ```
 
-You can also run `python auditorium_defense.py`. The Traditional Chinese interface uses the bundled font at `assets/fonts/NotoSansTC.ttf`.
+You can also run `python auditorium_defense.py`. English, Latin text, and numbers use the bundled bold GNU Unifont pixel font, while Traditional Chinese uses its T-source build.
 
 ## Game modes
 
