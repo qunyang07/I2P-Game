@@ -14,7 +14,7 @@ from .boss_walk import STEP_DISTANCE
 from .config import (
     ALL_PADS, BASE, BASE_RADIUS, BLUE, BOSS_ENTRANCE, BOSS_KIND, BOSS_PHASE_COUNT,
     BOSS_PHASE_SPEED_MULTIPLIERS,
-    BOSS_WAVE, DEFENSES, DOG_EFFECT_DURATION, DOG_KNOCKBACK_DISTANCE,
+    BOSS_WAVE, DEFENSES, DOG_EFFECT_DURATION,
     DOG_KNOCKBACK_EFFECT_DURATION, DROP_ATTRACT_RANGE, DROP_ATTRACT_SPEED,
     DROP_BURST_DISTANCE, DROP_BURST_HEIGHT, DROP_BURST_TIME,
     DROP_COLLECT_RANGE, DROP_DESPAWN_AFTER,
@@ -29,8 +29,9 @@ from .config import (
 from .endless_upgrades import (
     ENDLESS_UPGRADES, MIN_PLAYER_MELEE_COOLDOWN, PERK_LEVEL,
     PLAYER_ORBIT_EGG_RADIUS, PLAYER_ORBIT_HIT_INTERVAL,
-    PLAYER_ORBIT_SPEED, egg_volley_count, extra_levels, player_orbit_points,
-    projectile_volley, steak_loot_range, tower_damage, tower_interval, tower_reach,
+    PLAYER_ORBIT_SPEED, egg_splash_radius, egg_volley_count, extra_levels, player_orbit_points,
+    projectile_volley, steak_knockback, steak_loot_range, tower_damage, tower_interval, tower_reach,
+    tower_stun_duration,
     tower_upgrade_cost, wall_taunt_range,
 )
 from .geometry import distance
@@ -76,7 +77,9 @@ class Game:
         self.boss_preparation = False
         self.boss_phase = 0
         self.reset_boss_attacks()
-        self.player_x, self.player_y = 425.0, 467.0
+        left, top, width, height = self.field
+        self.player_x = left + width / 2
+        self.player_y = top + height / 2
         self.player_hp = self.max_player_hp = STARTING_PLAYER_HP
         self.base_hp = MAX_BASE_HP
         self.dev_invincible = False
@@ -1072,7 +1075,6 @@ class Game:
                 continue
 
             level = tower.upgrade_level
-            extra = extra_levels(level, endless_mode)
             reach = tower_reach(defense, level, endless_mode)
             cooldown = tower_interval(defense.interval, level, endless_mode)
             if defense.mode == 'dog':
@@ -1086,9 +1088,7 @@ class Game:
                     continue
 
                 damage = tower_damage(defense.damage, level, endless_mode)
-                bonus_knockback = round(42 * extra / (extra + 13))
-                knockback = (DOG_KNOCKBACK_DISTANCE + 6 * (level >= 2)
-                             + 6 * (level >= 3) + bonus_knockback)
+                knockback = steak_knockback(level, endless_mode)
                 tower.attack_pose = AttackPose(lift=7, duration=0.25)
                 for enemy in targets:
                     impact = (enemy.x, enemy.y)
@@ -1127,7 +1127,8 @@ class Game:
                 ]
                 if not targets:
                     continue
-                duration = defense.stun_duration + 0.7 * (level >= 2) + 0.8 * (level >= 3) + 0.12 * extra
+                duration = tower_stun_duration(defense, level, endless_mode)
+                boss_duration = tower_stun_duration(defense, level, endless_mode, boss=True)
                 tower.attack_pose = AttackPose(lift=3, duration=0.24)
                 self.add_attack_effect('stop_wave', pad, radius=reach, duration=0.40)
                 for enemy in targets:
@@ -1136,7 +1137,7 @@ class Game:
                     applied = duration
                     if endless_mode:
                         boss = ENEMY_KINDS[enemy.kind].boss
-                        applied = min(applied, 1.8 if boss else 4.4)
+                        applied = boss_duration if boss else duration
                         enemy.stun_recovery = applied + (1.0 if boss else 0.55)
                     if applied >= enemy.stunned:
                         enemy.stunned = applied
@@ -1165,7 +1166,7 @@ class Game:
                 else:
                     vx = vy = 0.0
                 damage = tower_damage(defense.damage, level, endless_mode)
-                splash = defense.splash_radius + 12 * (level >= 2) + 10 * (level >= 3) + 3 * extra
+                splash = egg_splash_radius(defense, level, endless_mode)
                 tower.attack_pose = self.pose_toward(pad, (target.x, target.y), -8, 5, 0.25)
                 self.add_attack_effect('egg_cast', pad, (target.x, target.y), duration=0.23)
                 count = egg_volley_count(level) if endless_mode else 1

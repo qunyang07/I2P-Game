@@ -2,6 +2,8 @@
 
 from pathlib import Path
 from contextlib import contextmanager, nullcontext
+from copy import copy
+from functools import lru_cache
 from itertools import groupby
 from math import isqrt
 import re
@@ -13,12 +15,16 @@ from .boss_club import club_position, rotate_pixels, snap_angle, split_club
 from . import defender_walk
 from .boss_walk import hip_row, leg_strips, motion
 from .config import HEIGHT, RENDER_SCALE, WIDTH
-from .endless_terrain import foreground_mask
+from .endless_terrain import draw_terrain, foreground_mask
+from .endless_view import Camera, WorldCanvas
 
 
 RANGE_FEATHER = 9
 RANGE_FILL_ALPHA = 33
 RANGE_EDGE_ALPHA = 183
+RANGE_CACHE_PIXELS = 6_000_000
+PYGAME_RANGE_CACHE_PIXELS = 16_000_000
+ZOOM_SPRITE_SCALE = 1.5
 
 
 def _range_layers(radius, feather):
@@ -61,9 +67,9 @@ def _range_png(bounds, layers, rgb):
     ))
 
 
-def _cache_range(cache, key, image, area):
+def _cache_range(cache, key, image, area, max_pixels=RANGE_CACHE_PIXELS):
     cache[key] = image, area
-    while len(cache) > 8 or sum(size for _, size in cache.values()) > 6_000_000:
+    while len(cache) > 8 or sum(size for _, size in cache.values()) > max_pixels:
         del cache[next(iter(cache))]
 
 
@@ -103,6 +109,39 @@ def _bold_pixel_font(pygame, path, size):
     return font
 
 
+@lru_cache(maxsize=128)
+def _solid_medium_glyph(pygame, font, value, color):
+    """Extend the regular strokes horizontally by one opaque pixel."""
+    regular = font.render(value, False, color)
+    glyph = pygame.Surface((regular.get_width() + 1, regular.get_height()), pygame.SRCALPHA)
+    glyph.blits(((regular, (0, 0)), (regular, (1, 0))))
+    return glyph
+
+
+@lru_cache(maxsize=256)
+def _damage_glyph(font, value, color):
+    return font.render(value, False, color)
+
+
+@lru_cache(maxsize=256)
+def _damage_outline(pygame, font, value, edge, color):
+    glyph = _damage_glyph(font, value, '#ffffff')
+    mask = pygame.mask.from_surface(glyph)
+    outline = mask.to_surface(setcolor=color, unsetcolor=(0, 0, 0, 0))
+    result = pygame.Surface(
+        (glyph.get_width() + edge * 2, glyph.get_height() + edge * 2),
+        pygame.SRCALPHA,
+    )
+    offsets = (
+        (edge + dx, edge + dy)
+        for dx in range(-edge, edge + 1)
+        for dy in range(-edge, edge + 1)
+        if dx * dx + dy * dy <= edge * edge + edge
+    )
+    result.blits(((outline, offset) for offset in offsets), doreturn=False)
+    return result
+
+
 class PygameCanvas:
     def __init__(self, pygame, screen):
         self.pg = pygame
@@ -118,6 +157,11 @@ class PygameCanvas:
         }
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
+        self.world_surface = None
+        self.zoom_samples = None
+        self.world_renderer = None
+        self.zoom_renderer = None
+        self.world_terrain = {}
         self.damage_glow = None
         self.damage_glow_opacity = None
         self.terrain_mask = None
@@ -173,8 +217,149 @@ class PygameCanvas:
             self.screen.set_clip(previous)
 
     def present(self):
-        """Downsample the 2x-window-resolution frame into the display."""
-        self.pg.transform.smoothscale(self.screen, self.display.get_size(), self.display)
+        """Downsample the frame into the display without smoothscale's memory growth."""
+        self.pg.transform.scale(self.screen, self.display.get_size(), self.display)
+
+    def _offscreen_renderer(self, scale):
+        renderer = copy(self)
+        renderer.scale = scale
+        renderer.screen = None
+        renderer.display = None
+        renderer._rebuild_render_art()
+        return renderer
+
+    def _map_renderer(self):
+        if self.world_renderer is None:
+            self.world_renderer = self._offscreen_renderer(1)
+        return self.world_renderer
+
+    @contextmanager
+    def scaled_world_view(self, world_size, view_size, screen_bounds):
+        """Render zoomed entities at high resolution over cached map-resolution terrain."""
+        screen = self.screen
+        if self.zoom_renderer is None:
+            self._map_renderer()
+            self.zoom_renderer = self._offscreen_renderer(ZOOM_SPRITE_SCALE)
+        renderer = self.zoom_renderer
+        renderer.chinese = self.chinese
+        surface_size = tuple(int(length * renderer.scale) for length in world_size)
+        if self.world_surface is None or self.world_surface.get_size() != surface_size:
+            self.world_surface = self.pg.Surface(surface_size, depth=screen)
+        source_size = tuple(int(length * renderer.scale) for length in view_size)
+        source = self.world_surface.subsurface((0, 0, *source_size))
+        renderer.screen = source
+        try:
+            yield renderer
+        finally:
+            renderer.screen = None
+        self._present_zoomed_world(source, screen_bounds)
+
+    def _present_zoomed_world(self, source, bounds):
+        """Blend two offset samples at display resolution to soften pixel jumps."""
+        left, top, width, height = bounds
+        display_scale = self.display_scale()
+        x, y = round(left * display_scale), round(top * display_scale)
+        right = round((left + width) * display_scale)
+        bottom = round((top + height) * display_scale)
+        size = right - x, bottom - y
+        if self.zoom_samples is None:
+            self.zoom_samples = tuple(
+                self.pg.Surface(self.display.get_size(), depth=self.screen) for _ in range(2)
+            )
+        first, second = (sample.subsurface((0, 0, *size)) for sample in self.zoom_samples)
+        sample_width, sample_height = source.get_width() - 1, source.get_height() - 1
+        self.pg.transform.scale(source.subsurface((0, 0, sample_width, sample_height)), size, first)
+        self.pg.transform.scale(source.subsurface((1, 1, sample_width, sample_height)), size, second)
+        second.set_alpha(128)
+        first.blit(second, (0, 0))
+        target_size = tuple(length * RENDER_SCALE for length in size)
+        target = self.screen.subsurface((x * RENDER_SCALE, y * RENDER_SCALE, *target_size))
+        self.pg.transform.scale(first, target_size, target)
+
+    def draw_zoomed_health_bar(self, x, y, width, height, zoom, fraction, color,
+                               border, palette, segments):
+        """Snap the frame and fill to one display-pixel grid."""
+        scale = self.display_scale()
+        unit = scale * zoom
+        width_px = max(1, round(width * unit))
+        # Keep a row each for the highlight, fill, and shadow at full zoom-out.
+        height_px = max(7 if segments else 3, round(height * unit))
+        left = round((x * scale) + (width * unit - width_px) / 2)
+        top = round((y * scale) + (height * unit - height_px) / 2)
+        fraction = max(0, min(1, fraction))
+
+        def fill(color, x, y, width, height):
+            self.screen.fill(color, tuple(n * RENDER_SCALE for n in (x, y, width, height)))
+
+        if segments:
+            def notched_box(color, x, y, width, height):
+                step = min(max(1, round(3 * unit)), (min(width, height) - 1) // 2)
+                fill(color, x + step, y, width - 2 * step, height)
+                fill(color, x, y + step, width, height - 2 * step)
+
+            rim = max(1, round(unit))
+            face_inset = max(rim + 1, round(3 * unit))
+            notched_box('#09151c', left, top, width_px, height_px)
+            notched_box('#587575', left + rim, top + rim,
+                        width_px - 2 * rim, height_px - 2 * rim)
+            notched_box('#0f1d23', left + face_inset, top + face_inset,
+                        width_px - 2 * face_inset, height_px - 2 * face_inset)
+            pad_x = min(round(5 * unit), (width_px - 1) // 2)
+            pad_y = min(round(4 * unit), (height_px - 3) // 2)
+            left, top = left + pad_x, top + pad_y
+            width_px, height_px = width_px - 2 * pad_x, height_px - 2 * pad_y
+            filled = round(width_px * fraction)
+            face, light, shadow = palette
+            for index in range(segments):
+                start = round(width_px * index / segments)
+                end = round(width_px * (index + 1) / segments)
+                tile_width = max(1, end - start - (index < segments - 1))
+                fill('#192c32', left + start, top, tile_width, height_px)
+                fill('#34484a', left + start, top, tile_width, 1)
+                amount = min(tile_width, filled - start)
+                if amount > 0:
+                    fill(face, left + start, top, amount, height_px)
+                    fill(light, left + start, top, amount, 1)
+                    fill(shadow, left + start, top + height_px - 1, amount, 1)
+            return
+
+        if border:
+            rim = max(1, round(border * unit))
+            fill('#09151c', left - rim, top - rim, width_px + 2 * rim, height_px + 2 * rim)
+        fill('#0d1c22', left, top, width_px, height_px)
+        amount = round(width_px * fraction)
+        if amount > 0:
+            fill(color, left, top, amount, height_px)
+            fill(self.pg.Color(color).lerp('#ffffff', 0.45), left, top, amount, 1)
+            fill('#48605d', left, top + height_px - 1, amount, 1)
+
+    def draw_cached_world_terrain(self, camera, world, name, origin):
+        key = world, name, origin
+        terrain = self.world_terrain.get(key)
+        if terrain is None:
+            renderer = self if self.scale == 1 else self._map_renderer()
+            previous = renderer.screen
+            terrain = self.pg.Surface(world[2:], depth=self.screen)
+            full_camera = Camera((0, 0, *world[2:]), world)
+            renderer.screen = terrain
+            try:
+                draw_terrain(WorldCanvas(renderer, full_camera), full_camera, world, name, origin)
+            finally:
+                renderer.screen = previous
+            if len(self.world_terrain) >= 2:
+                del self.world_terrain[next(iter(self.world_terrain))]
+            self.world_terrain[key] = terrain
+        left, top, width, height = camera.bounds
+        crop = left - world[0], top - world[1], width, height
+        x, y, _, _ = camera.viewport
+        if self.scale == 1:
+            self.screen.blit(terrain, (x, y), crop)
+        else:
+            scaled_x, scaled_y = int(x * self.scale), int(y * self.scale)
+            size = (int((x + width) * self.scale) - scaled_x,
+                    int((y + height) * self.scale) - scaled_y)
+            dest = self.screen.subsurface((scaled_x, scaled_y, *size))
+            self.pg.transform.scale(terrain.subsurface(crop), size, dest)
 
     def set_display(self, screen):
         """Resize the render surface and artwork with the display scale."""
@@ -184,6 +369,8 @@ class PygameCanvas:
             return
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
+        self.world_surface = None
+        self.zoom_samples = None
         self.damage_glow = None
         self.damage_glow_opacity = None
         self._rebuild_render_art()
@@ -436,24 +623,32 @@ class PygameCanvas:
         feather = round(RANGE_FEATHER * self.scale)
         rgb = tuple(self.pg.Color(color))[:3]
         if radius <= 1000:
-            key = radius, feather, rgb
-            cached = self.range_art.pop(key, None)
-            if cached is not None:
-                self.range_art[key] = cached
-                overlay = cached[0]
-            else:
-                overlay = self.pg.Surface((diameter, diameter), self.pg.SRCALPHA)
-                self._paint_range(overlay, radius, feather, rgb, (-radius, -radius, diameter, diameter))
-                _cache_range(self.range_art, key, overlay, diameter * diameter)
-            self.screen.blit(overlay, (cx - radius, cy - radius))
+            x0, y0 = cx - radius, cy - radius
+            size = diameter, diameter
         else:
             size = x1 - x0, y1 - y0
-            if self.range_scratch is None or self.range_scratch.get_size() != size:
-                self.range_scratch = self.pg.Surface(size, self.pg.SRCALPHA)
-            self.range_scratch.fill((0, 0, 0, 0))
-            crop = x0 - cx, y0 - cy, *size
-            self._paint_range(self.range_scratch, radius, feather, rgb, crop)
-            self.screen.blit(self.range_scratch, (x0, y0))
+        crop = x0 - cx, y0 - cy, *size
+        output_size = size
+        if size[0] * size[1] > PYGAME_RANGE_CACHE_PIXELS // 2:
+            # Fit both previews in the cache even with the enlarged window.
+            size = tuple((length + 1) // 2 for length in size)
+            crop = round(crop[0] / 2), round(crop[1] / 2), *size
+            radius, feather = round(radius / 2), round(feather / 2)
+        key = radius, feather, rgb, crop
+        area = size[0] * size[1]
+        cached = self.range_art.pop(key, None)
+        if cached is not None:
+            self.range_art[key] = cached
+            overlay = cached[0]
+        else:
+            overlay = self.pg.Surface(size, self.pg.SRCALPHA)
+            self._paint_range(overlay, radius, feather, rgb, crop)
+            _cache_range(self.range_art, key, overlay, area, PYGAME_RANGE_CACHE_PIXELS)
+        if size != output_size:
+            if self.range_scratch is None or self.range_scratch.get_size() != output_size:
+                self.range_scratch = self.pg.Surface(output_size, self.pg.SRCALPHA)
+            overlay = self.pg.transform.scale(overlay, output_size, self.range_scratch)
+        self.screen.blit(overlay, (x0, y0))
 
     def _paint_range(self, overlay, radius, feather, color, crop):
         left, top, width, height = crop
@@ -484,8 +679,8 @@ class PygameCanvas:
                 self.screen, outline, points, max(1, round(self.scale))
             )
 
-    def text(self, x, y, value, size, color, anchor, latin_scale=1.0):
-        if re.search(r'\d', value):
+    def text(self, x, y, value, size, color, anchor, latin_scale=1.0, *, regular_digits=False):
+        if not regular_digits and re.search(r'\d', value):
             self._mixed_numeric_text(x, y, value, size, color, anchor, latin_scale)
             return
         surface = self._regular_surface(value, size, color, latin_scale)
@@ -497,13 +692,17 @@ class PygameCanvas:
         )
         self.screen.blit(surface, box)
 
+    def text_width(self, value, size, latin_scale=1.0):
+        return sum(self._regular_font(size * (latin_scale if family == 'latin' else 1), family)
+                   .size(part)[0] + (family == 'cjk')
+                   for family, part in split_font_runs(value)) / self.scale
+
     def _regular_font(self, size, family):
         pixel_size = max(1, round(size * self.scale))
         key = pixel_size, family
         if key not in self.fonts:
             self.fonts[key] = self.pg.font.Font(self.font_files[family], pixel_size)
-            if family == 'latin':
-                self.fonts[key].set_bold(True)
+            self.fonts[key].set_bold(family == 'latin')
         return self.fonts[key]
 
     def _regular_surface(self, value, size, color, latin_scale=1.0):
@@ -512,7 +711,9 @@ class PygameCanvas:
         for family, part in runs:
             font_size = size * latin_scale if family == 'latin' else size
             font = self._regular_font(font_size, family)
-            rendered.append((font, font.render(part, False, color)))
+            glyph = (_solid_medium_glyph(self.pg, font, part, color)
+                     if family == 'cjk' else font.render(part, False, color))
+            rendered.append((font, glyph))
         ascent = max((font.get_ascent() for font, _ in rendered), default=0)
         descent = max((font.get_descent() for font, _ in rendered), default=0)
         surface = self.pg.Surface((max(1, sum(glyph.get_width() for _, glyph in rendered)),
@@ -523,7 +724,7 @@ class PygameCanvas:
             cursor += glyph.get_width()
         return surface
 
-    def _mixed_numeric_text(self, x, y, value, size, color, anchor, latin_scale=1.0):
+    def _mixed_numeric_text(self, x, y, value, size, color, anchor, latin_scale):
         pixel_size = max(1, round(size * self.scale))
         latin_letters = ''.join(
             character for character in value
@@ -588,10 +789,29 @@ class PygameCanvas:
                 for family, run in split_font_runs(part):
                     font_size = size * latin_scale if family == 'latin' else size
                     font = self._regular_font(font_size, family)
-                    surface = font.render(run, False, color)
-                    pieces.append((surface, font.size(run)[0], False))
+                    surface = (
+                        _solid_medium_glyph(self.pg, font, run, color)
+                        if family == 'cjk' else font.render(run, False, color)
+                    )
+                    pieces.append((surface, surface.get_width(), False))
 
         total_width = sum(cell_width for _, cell_width, _ in pieces)
+        if anchor == 'center' and value.isdecimal():
+            first, first_width, _ = pieces[0]
+            last, last_width, _ = pieces[-1]
+            ink_left = (first_width - first.get_width()) // 2
+            ink_right = total_width - last_width + (last_width - last.get_width()) // 2
+            ink_right += last.get_width()
+            left = round(x * self.scale - (ink_left + ink_right) / 2)
+            ink_height = max(piece.get_height() for piece, _, _ in pieces)
+            baseline = round(y * self.scale + ink_height / 2)
+            for piece, cell_width, _ in pieces:
+                self.screen.blit(
+                    piece, (left + (cell_width - piece.get_width()) // 2,
+                            baseline - piece.get_height()),
+                )
+                left += cell_width
+            return
         left = int(x * self.scale)
         if anchor == 'e':
             left -= total_width
@@ -614,23 +834,12 @@ class PygameCanvas:
                 self.pg,
                 self.damage_font_file, pixel_size
             )
-        glyph = self.damage_fonts[pixel_size].render(value, False, color)
-        mask = self.pg.mask.from_surface(glyph)
+        font = self.damage_fonts[pixel_size]
         edge = max(1, round(self.scale))
-        result = self.pg.Surface(
-            (glyph.get_width() + edge * 2, glyph.get_height() + edge * 2),
-            self.pg.SRCALPHA,
-        )
-        outline_glyph = mask.to_surface(
-            setcolor=outline, unsetcolor=(0, 0, 0, 0)
-        )
-        for dx in range(-edge, edge + 1):
-            for dy in range(-edge, edge + 1):
-                if dx * dx + dy * dy <= edge * edge + edge:
-                    result.blit(outline_glyph, (edge + dx, edge + dy))
-        result.blit(glyph, (edge, edge))
-        rect = result.get_rect(center=(round(x * self.scale), round(y * self.scale)))
-        self.screen.blit(result, rect)
+        border = _damage_outline(self.pg, font, value, edge, outline)
+        rect = border.get_rect(center=(round(x * self.scale), round(y * self.scale)))
+        self.screen.blit(border, rect)
+        self.screen.blit(_damage_glyph(font, value, color), (rect.x + edge, rect.y + edge))
 
 
 class TkCanvas:
@@ -929,8 +1138,8 @@ class TkCanvas:
         coords = [coord for point in points for coord in point]
         self.canvas.create_polygon(*coords, fill=color, outline=outline or '')
 
-    def text(self, x, y, value, size, color, anchor, latin_scale=1.0):
-        if re.search(r'\d', value):
+    def text(self, x, y, value, size, color, anchor, latin_scale=1.0, *, regular_digits=False):
+        if not regular_digits and re.search(r'\d', value):
             self._mixed_numeric_text(x, y, value, size, color, anchor, latin_scale)
             return
         import pygame
@@ -945,6 +1154,13 @@ class TkCanvas:
             anchor={'w': 'w', 'e': 'e', 'center': 'center'}[anchor],
         )
 
+    def text_width(self, value, size, latin_scale=1.0):
+        import pygame
+
+        return sum(self._regular_font(pygame, size * (latin_scale if family == 'latin' else 1), family)
+                   .size(part)[0] + (family == 'cjk')
+                   for family, part in split_font_runs(value))
+
     def _regular_font(self, pygame, size, family):
         pixel_size = max(1, round(size))
         key = (pixel_size, family)
@@ -955,8 +1171,7 @@ class TkCanvas:
             self._regular_fonts[key] = pygame.font.Font(
                 str(ASSET_DIR / 'fonts' / filename), pixel_size
             )
-            if family == 'latin':
-                self._regular_fonts[key].set_bold(True)
+            self._regular_fonts[key].set_bold(family == 'latin')
         return self._regular_fonts[key]
 
     def _regular_surface(self, pygame, value, size, color, latin_scale=1.0):
@@ -964,7 +1179,11 @@ class TkCanvas:
         for family, part in split_font_runs(value):
             font_size = size * latin_scale if family == 'latin' else size
             font = self._regular_font(pygame, font_size, family)
-            rendered.append((font, font.render(part, False, color)))
+            glyph = (
+                _solid_medium_glyph(pygame, font, part, color)
+                if family == 'cjk' else font.render(part, False, color)
+            )
+            rendered.append((font, glyph))
         ascent = max((font.get_ascent() for font, _ in rendered), default=0)
         descent = max((font.get_descent() for font, _ in rendered), default=0)
         surface = pygame.Surface(
@@ -993,7 +1212,7 @@ class TkCanvas:
                     image.put(f'#{red:02x}{green:02x}{blue:02x}', (px, py))
         return image
 
-    def _mixed_numeric_text(self, x, y, value, size, color, anchor, latin_scale=1.0):
+    def _mixed_numeric_text(self, x, y, value, size, color, anchor, latin_scale):
         import pygame
 
         pygame.font.init()
@@ -1074,12 +1293,18 @@ class TkCanvas:
                     font = self._regular_font(pygame, font_size, family)
                     key = (run, size, color, family, round(font_size, 2))
                     if key not in self._text_images:
-                        surface = font.render(run, False, color)
+                        surface = (
+                            _solid_medium_glyph(
+                                pygame, font, run, color
+                            )
+                            if family == 'cjk' else font.render(run, False, color)
+                        )
                         self._text_images[key] = self._photo_from_surface(
                             surface, crop_to_ink=True
                         )
                     image = self._text_images[key]
-                    pieces.append(('image', image, font.size(run)[0], image.height()))
+                    width = font.size(run)[0] + (family == 'cjk')
+                    pieces.append(('image', image, width, image.height()))
 
         total_width = sum(piece[2] for piece in pieces)
         left = x

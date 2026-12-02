@@ -1,6 +1,7 @@
 """Endless-mode viewport and minimap."""
 
 from dataclasses import dataclass
+from functools import cached_property
 
 
 @dataclass(frozen=True)
@@ -9,9 +10,11 @@ class Camera:
     bounds: tuple
 
     @classmethod
-    def follow(cls, viewport, world, x, y):
+    def follow(cls, viewport, world, x, y, zoom_out=0.0):
         _, _, width, height = viewport
         left, top, world_width, world_height = world
+        width = round(width + (world_width - width) * zoom_out)
+        height = round(height + (world_height - height) * zoom_out)
         return cls(viewport, (
             round(min(max(x - width / 2, left), left + world_width - width)),
             round(min(max(y - height / 2, top), top + world_height - height)),
@@ -19,10 +22,26 @@ class Camera:
         ))
 
     def to_screen(self, x, y):
-        return x - self.bounds[0] + self.viewport[0], y - self.bounds[1] + self.viewport[1]
+        left, top, _, _ = self.screen_bounds
+        return (left + (x - self.bounds[0]) * self.scale,
+                top + (y - self.bounds[1]) * self.scale)
 
     def to_world(self, x, y):
-        return x - self.viewport[0] + self.bounds[0], y - self.viewport[1] + self.bounds[1]
+        left, top, _, _ = self.screen_bounds
+        return (self.bounds[0] + (x - left) / self.scale,
+                self.bounds[1] + (y - top) / self.scale)
+
+    @cached_property
+    def scale(self):
+        return min(self.viewport[2] / self.bounds[2], self.viewport[3] / self.bounds[3])
+
+    @cached_property
+    def screen_bounds(self):
+        left, top, width, height = self.viewport
+        scale = self.scale
+        view_width, view_height = self.bounds[2] * scale, self.bounds[3] * scale
+        return (left + (width - view_width) / 2, top + (height - view_height) / 2,
+                view_width, view_height)
 
     def contains(self, x, y, margin=0):
         left, top, width, height = self.bounds
@@ -33,11 +52,14 @@ class Camera:
 class WorldCanvas:
     """Translate the world coordinates of draw calls while the HUD stays fixed."""
 
-    def __init__(self, canvas, camera):
+    def __init__(self, canvas, camera, *, text_camera=None, text_canvas=None):
         self.canvas = canvas
         self.chinese = canvas.chinese
         self.screen_point = camera.to_screen
         self.screen_origin_y = self.screen_point(0, 0)[1]
+        self.text_camera = text_camera
+        self.text_canvas = text_canvas if text_canvas is not None else canvas
+        self.pending_overlays = []
 
     def rect(self, x, y, *args, **style):
         self.canvas.rect(*self.screen_point(x, y), *args, **style)
@@ -54,11 +76,32 @@ class WorldCanvas:
     def polygon(self, points, *args, **style):
         self.canvas.polygon([self.screen_point(*point) for point in points], *args, **style)
 
-    def text(self, x, y, *args, **style):
-        self.canvas.text(*self.screen_point(x, y), *args, **style)
+    def text(self, x, y, value, size, color, anchor, latin_scale=1.0):
+        self._world_text(self.text_canvas.text, x, y, value, size, color, anchor, latin_scale)
 
     def damage_text(self, x, y, value, size, color, outline):
-        self.canvas.damage_text(*self.screen_point(x, y), value, size, color, outline)
+        self._world_text(self.text_canvas.damage_text, x, y, value, size, color, outline)
+
+    def _world_text(self, draw, x, y, value, size, *style):
+        if self.text_camera is None:
+            draw(*self.screen_point(x, y), value, size, *style)
+            return
+        position = self.text_camera.to_screen(x, y)
+        font_size = max(10 if value.isdecimal() else 8, round(size * self.text_camera.scale))
+        self.pending_overlays.append((draw, (*position, value, font_size, *style)))
+
+    def queue_health_bar(self, x, y, width, height, fraction, color, border=0, *, palette=None, segments=0):
+        camera = self.text_camera
+        args = (*camera.to_screen(x, y), width, height, camera.scale, fraction,
+                color, border, palette, segments)
+        self.pending_overlays.append((self.text_canvas.draw_zoomed_health_bar, args))
+
+    def draw_screen_overlays(self):
+        if self.pending_overlays:
+            with self.text_canvas.world_clip(self.text_camera.screen_bounds):
+                for draw, args in self.pending_overlays:
+                    draw(*args)
+            self.pending_overlays.clear()
 
     def image(self, name, x, y):
         self.canvas.image(name, *self.screen_point(x, y))
@@ -82,8 +125,8 @@ def minimap_bounds(viewport):
     return viewport[0] + 8, viewport[1] + 8, 140, 109
 
 
-def draw_minimap(canvas, viewport, field, player, base, enemies=(), bosses=(), drops=()):
-    x, y, width, height = minimap_bounds(viewport)
+def draw_minimap(canvas, camera, field, player, base, enemies=(), bosses=(), drops=()):
+    x, y, width, height = minimap_bounds(camera.viewport)
     left, top, world_width, world_height = field
     inset = 5
     scale = min((width - inset * 2) / world_width,
@@ -98,7 +141,7 @@ def draw_minimap(canvas, viewport, field, player, base, enemies=(), bosses=(), d
 
     def diamond(cx, cy, radius, color):
         canvas.polygon(((cx, cy - radius), (cx + radius, cy), (cx, cy + radius),
-                        (cx - radius, cy)), color, outline='#09151c')
+                        (cx - radius, cy)), color)
 
     canvas.translucent_rect(x, y, width, height, '#10262d', 239)
     # Single-pixel bevel leaves the corner markers readable over bright grass.
@@ -109,23 +152,31 @@ def draw_minimap(canvas, viewport, field, player, base, enemies=(), bosses=(), d
     canvas.rect(chart_left, chart_top, chart_width, chart_height, '#31463d')
     diamond(*marker(base), 5, '#9fe58d')
     px, py = marker(player)
-    canvas.rect(px - 3, py - 3, 7, 7, '#b8efff', outline='#284d65')
+    canvas.rect(px - 3, py - 3, 7, 7, '#b8efff')
     parts_color = '#ffd181'
     energy_color = '#c9b3ff'
     for drop in drops:
+        if drop.blink_hidden:
+            continue
         dx, dy = marker((drop.x, drop.y))
         color = energy_color if drop.energy else parts_color
-        canvas.rect(dx - 2, dy - 2, 4, 4, color, outline='#17232b')
+        canvas.rect(dx - 2, dy - 2, 4, 4, color)
     enemy_color = '#f2a65a'
     for enemy in enemies:
         ex, ey = marker(enemy)
         ex = min(max(ex, chart_left + 2), chart_left + chart_width - 2)
         ey = min(max(ey, chart_top + 2), chart_top + chart_height - 2)
-        canvas.circle(ex, ey, 2, enemy_color, outline='#3a281b')
+        canvas.circle(ex, ey, 2, enemy_color)
     boss_color = '#ff716b'
-    boss_outline = '#431d25'
     for boss in bosses:
         bx, by = marker(boss)
         bx = min(max(bx, chart_left + 3), chart_left + chart_width - 3)
         by = min(max(by, chart_top + 3), chart_top + chart_height - 3)
         diamond(bx, by, 4, boss_color)
+    view_left, view_top, view_width, view_height = camera.bounds
+    a = marker((view_left, view_top))
+    b = marker((view_left + view_width, view_top))
+    c = marker((view_left + view_width, view_top + view_height))
+    d = marker((view_left, view_top + view_height))
+    for start, end in ((a, b), (b, c), (c, d), (d, a)):
+        canvas.line(start, end, '#ffffff')

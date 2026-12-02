@@ -5,10 +5,12 @@ from math import cos, isqrt, pi, sin, tau
 from .config import BASE, BOSS_KIND
 
 
-WORLD_WIDTH, WORLD_HEIGHT = 1640, 1140
+WORLD_WIDTH, WORLD_HEIGHT = 1312, 912
 FIELD = (BASE[0] - WORLD_WIDTH // 2, BASE[1] - WORLD_HEIGHT // 2, WORLD_WIDTH, WORLD_HEIGHT)
 INNER_PAD_COUNT = 12
-OUTER_PAD_COUNT = 16
+MIDDLE_PAD_COUNT = 16
+CORNER_PAD_INSET = 120
+CORNER_PAD_DISTANCE_RATIO = 0.67
 BOSS_INTERVAL = 5
 FIRST_MIXED_BOSS_WAVE = 15
 NIGHT_CHANCE = 0.12
@@ -29,15 +31,17 @@ def ring(count, x_radius, y_radius):
 
 
 INNER_PADS = ring(INNER_PAD_COUNT, 158, 149)
-OUTER_PADS = ring(OUTER_PAD_COUNT, 333, 272)
-SCATTERED_PADS = tuple(
-    (BASE[0] + dx, BASE[1] + dy)
-    for dx, dy in ((-476, -305), (-476, 305), (-100, 450), (346, 387),
-                   (598, 128), (346, -387), (-100, -450), (598, -128),
-                   (-598, 128), (-598, -128))
+MIDDLE_PADS = ring(MIDDLE_PAD_COUNT, 333, 272)
+corner_dx = round((WORLD_WIDTH / 2 - CORNER_PAD_INSET) * CORNER_PAD_DISTANCE_RATIO)
+corner_dy = round((WORLD_HEIGHT / 2 - CORNER_PAD_INSET) * CORNER_PAD_DISTANCE_RATIO)
+OUTER_PADS = (
+    (BASE[0] - corner_dx, BASE[1] - corner_dy),
+    (BASE[0] + corner_dx, BASE[1] - corner_dy),
+    (BASE[0] + corner_dx, BASE[1] + corner_dy),
+    (BASE[0] - corner_dx, BASE[1] + corner_dy),
 )
-PADS = INNER_PADS + OUTER_PADS + SCATTERED_PADS
-PAD_COSTS = ((10, 4),) * OUTER_PAD_COUNT + ((16, 7),) * len(SCATTERED_PADS)
+PADS = INNER_PADS + MIDDLE_PADS + OUTER_PADS
+PAD_COSTS = ((10, 4),) * MIDDLE_PAD_COUNT + ((16, 7),) * len(OUTER_PADS)
 
 
 def entrance(angle, margin=34):
@@ -47,8 +51,8 @@ def entrance(angle, margin=34):
     return BASE[0] + round(dx * reach), BASE[1] + round(dy * reach)
 
 
-# Spawn along the same radials as the outer ring so upgrades can shape a route.
-ENTRANCES = tuple(entrance(tau * index / OUTER_PAD_COUNT) for index in range(OUTER_PAD_COUNT))
+# Spawn along the same angles used to place the middle ring.
+ENTRANCES = tuple(entrance(tau * index / MIDDLE_PAD_COUNT) for index in range(MIDDLE_PAD_COUNT))
 BOSS_ENTRANCES = tuple(entrance(angle, margin=60) for angle in (-pi / 2, pi / 2, 0, pi))
 
 

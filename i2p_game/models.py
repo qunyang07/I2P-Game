@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .config import DROP_BLINK_AFTER
+
 
 @dataclass
 class AttackPose:
@@ -76,6 +78,11 @@ class Drop:
     flight_left: float = 0.0
     flight_peak: float = 0.0
     ground_age: float = 0.0
+
+    @property
+    def blink_hidden(self):
+        blink_time = self.ground_age - DROP_BLINK_AFTER
+        return not self.attracted and blink_time >= 0 and int(blink_time * 5) % 2 == 1
 
     @property
     def lift(self):

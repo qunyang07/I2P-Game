@@ -154,6 +154,8 @@ def run_pygame(pygame):
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     scale = interface.canvas.display_scale()
                     interface.click(event.pos[0] / scale, event.pos[1] / scale)
+                elif event.type == pygame.MOUSEWHEEL:
+                    interface.scroll_endless_zoom(event.y)
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     interface.release_pointer()
                 elif event.type == pygame.WINDOWFOCUSLOST:

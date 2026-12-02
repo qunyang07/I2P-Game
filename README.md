@@ -17,7 +17,7 @@ You can also run `python auditorium_defense.py`. English, Latin text, and number
 
 - **Standard · Normal** has five waves and a final Boss encounter. The battlefield background changes at wave 4.
 - **Standard · Hard** has eight waves and Boss encounters on waves 5 and 8. It adds two purchasable build sites and makes enemies more dangerous.
-- **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1640 × 1140 map. The minimap shows the defender and the auditorium, with red dots for live Bosses. There are 38 build sites, including 12 unlocked inner sites, 16 purchasable outer sites, and 10 purchasable scattered sites. The pixel-art scenery thins out from the center into open grass in both palettes.
+- **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1312 × 912 map. The minimap shows the defender and the auditorium, with red dots for live Bosses. There are 32 build sites, including 12 unlocked inner sites, 16 purchasable middle-ring sites, and 4 purchasable sites beyond the middle ring, one toward each map corner. The pixel-art scenery thins out from the center into open grass in both palettes.
 
 Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting on wave 15, Bosses can appear alongside regular enemies. Starting on wave 20, Boss waves can have two Bosses, rising to three from wave 40. Each Boss advances through its own three stages. The run ends when either the defender or the auditorium runs out of health, and the results screen shows how many waves you cleared.
 
@@ -30,6 +30,7 @@ After a daytime Endless wave, there is a 12% chance that the next wave will be a
 | Move | WASD |
 | Melee attack | Space in either mode, or left-click the battlefield in Standard |
 | Ranged attack | Automatic in Standard. Aim with the cursor and click or hold the left mouse button in Endless. |
+| Zoom between follow view and full map | Mouse wheel in Endless. Scroll up to zoom in and down to zoom out. |
 | Select a build site during preparation | Click a site, press Left or Right, or press P to cycle |
 | Select or build a defense | Up or Down to select a defense, Enter to build with the site selected, or press 1–5 to build directly. You can also use the defense buttons. |
 | Repair the auditorium or upgrade a defense | R to repair, U to upgrade |
@@ -41,7 +42,7 @@ After a daytime Endless wave, there is a 12% chance that the next wave will be a
 
 ## Developer mode
 
-During combat, preparation, or an upgrade choice, press **F3** to open the developer panel. The game pauses while the panel is open. Toggle invincibility, add or remove parts and energy, or change the wave; changing waves clears the current battlefield and starts the selected wave. Choose an enemy with the arrow keys, then select **Place** and click the battlefield. Only one Boss can be placed at a time. Press **Esc** to cancel placement or close the panel, or **F3** to close it directly.
+During combat, preparation, or an upgrade choice, press **F3** to open the developer panel. The game pauses while the panel is open. Choose a resource step of **1**, **10**, **100**, or **1000**, then use the **−** and **+** buttons next to parts or energy. The keyboard **−** and **+** shortcuts adjust both resources by that step. Changing waves clears the battlefield and starts the selected wave. Choose an enemy with the arrow keys, then select **Place** and click the battlefield to place it and close the panel. Only one Boss can be placed at a time. Click outside the panel or press **F3** to close it. **Esc** cancels placement or closes the panel.
 
 ## Combat and upgrades
 

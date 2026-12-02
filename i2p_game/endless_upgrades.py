@@ -2,7 +2,7 @@
 
 from math import cos, radians, sin, tau
 
-from .config import BLUE, GOLD, PURPLE, RED, UPGRADE_COSTS, PlayerUpgrade
+from .config import BLUE, DOG_KNOCKBACK_DISTANCE, GOLD, PURPLE, RED, UPGRADE_COSTS, PlayerUpgrade
 
 
 PERK_LEVEL = 4
@@ -69,28 +69,50 @@ def egg_volley_count(level):
     return 1 if level < PERK_LEVEL else 2 + (level - PERK_LEVEL) // 3
 
 
-def tower_perk_text(definition, level):
-    if definition.mode == 'wall':
-        if level < PERK_LEVEL:
-            return 'Lv.4 解鎖嘲諷', 'Lv.4 unlocks taunt'
-        radius = wall_taunt_range(level)
-        return f'嘲諷半徑 {radius}', f'Taunt radius {radius}'
-    if definition.mode == 'dog':
-        if level < PERK_LEVEL:
-            return 'Lv.4 解鎖代收', 'Lv.4 unlocks loot pickup'
-        radius = steak_loot_range(level, tower_reach(definition, level, endless=True))
-        return f'代收半徑 {radius}', f'Loot pickup radius {radius}'
-    if definition.mode == 'egg':
-        if level < PERK_LEVEL:
-            return 'Lv.4 解鎖多重射擊', 'Lv.4 unlocks multishot'
-        count = egg_volley_count(level)
-        return f'射出 {count} 顆奶蛋', f'Fires {count} eggs'
-    if definition.mode == 'stun':
-        return '升級延長暈眩', 'Upgrades extend stun'
-    if definition.mode == 'trap':
-        if level < PERK_LEVEL:
-            return 'Lv.4 解鎖召喚', 'Lv.4 unlocks summons'
-        return '招喚小奶蛙', 'Summons NaiFrog'
+def steak_knockback(level, endless=False):
+    extra = extra_levels(level, endless)
+    return DOG_KNOCKBACK_DISTANCE + 6 * (level >= 2) + 6 * (level >= 3) + round(42 * extra / (extra + 13))
+
+
+def tower_stun_duration(definition, level, endless=False, *, boss=False):
+    duration = (definition.stun_duration + 0.7 * (level >= 2)
+                + 0.8 * (level >= 3) + 0.12 * extra_levels(level, endless))
+    return min(duration, 1.8 if boss else 4.4) if endless else duration
+
+
+def egg_splash_radius(definition, level, endless=False):
+    return (definition.splash_radius + 12 * (level >= 2)
+            + 10 * (level >= 3) + 3 * extra_levels(level, endless))
+
+
+def tower_perk_text(definition, level, endless=False):
+    """Describe special effects that change when upgrading from this level."""
+    next_level = level + 1
+    unlocks = endless and next_level == PERK_LEVEL
+    mode = definition.mode
+    if mode == 'wall' and endless and next_level >= PERK_LEVEL:
+        if unlocks:
+            return '解鎖嘲諷', 'Unlocks taunt'
+        return '嘲諷範圍擴大', 'Wider taunt'
+    if mode == 'trap' and unlocks:
+        return '解鎖召喚小奶蛙', 'Unlocks NaiFrog'
+    if mode == 'stun':
+        if tower_stun_duration(definition, next_level, endless) > tower_stun_duration(definition, level, endless):
+            return '暈眩時間延長', 'Longer stun'
+    if mode == 'dog':
+        if unlocks:
+            return '解鎖代收・擊退增強', 'Loot pickup + push'
+        stronger = steak_knockback(next_level, endless) > steak_knockback(level, endless)
+        if endless and level >= PERK_LEVEL:
+            return ('代收擴大・擊退增強', 'Loot reach + push') if stronger else ('代收範圍擴大', 'Wider loot pickup')
+        if stronger:
+            return '擊退增強', 'Stronger knockback'
+    if mode == 'egg':
+        if unlocks:
+            return '解鎖多重射擊・濺射擴大', 'Multishot + splash'
+        if endless and egg_volley_count(next_level) > egg_volley_count(level):
+            return '奶蛋 +1・濺射擴大', '+1 egg · wider splash'
+        return '濺射範圍擴大', 'Wider splash'
     return None
 
 

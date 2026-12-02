@@ -3,8 +3,7 @@
 from dataclasses import dataclass
 
 WIDTH, HEIGHT = 1152, 720
-# Pygame draws internally at this multiple, then smoothly downsamples to the
-# normal window for cleaner text, shapes, and scaled artwork.
+# Pygame draws internally at this multiple, then downsamples to the window.
 RENDER_SCALE = 2
 MIN_WINDOW_SCALE = 1.0
 MAX_WINDOW_SCALE = 1.5
