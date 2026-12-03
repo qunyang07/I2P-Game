@@ -4,14 +4,16 @@ A bilingual defense game set at the NTHU Auditorium. Protect the auditorium, col
 
 ## Run
 
-Install Pygame and launch from the project folder.
+Install Pygame from the project folder.
 
 ```sh
 python -m pip install pygame
-python main.py
 ```
 
-You can also run `python auditorium_defense.py`. English, Latin text, and numbers use the bundled bold GNU Unifont pixel font, while Traditional Chinese uses its T-source build.
+- Traditional Chinese 繁體中文版 · `python game_zh.py`
+- English version · `python game_en.py`
+
+Both commands launch the same game. English, Latin text, and numbers use the bundled bold GNU Unifont pixel font, while Traditional Chinese uses its T-source build.
 
 ## Game modes
 

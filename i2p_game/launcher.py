@@ -102,15 +102,17 @@ def initial_window_size(pygame):
     )
 
 
-def run_pygame(pygame):
+def run_pygame(pygame, *, chinese=True):
     pygame.display.init()
     pygame.font.init()
     try:
         initial_size = initial_window_size(pygame)
         screen = pygame.display.set_mode(initial_size, pygame.RESIZABLE)
-        pygame.display.set_caption('大禮堂防衛戰 | Auditorium Defense')
+        pygame.display.set_caption('大禮堂防衛戰' if chinese else 'Auditorium Defense')
         clock = pygame.time.Clock()
-        interface = Interface(PygameCanvas(pygame, screen))
+        canvas = PygameCanvas(pygame, screen)
+        canvas.chinese = chinese
+        interface = Interface(canvas)
         pygame_arrow_keys = {
             pygame.K_LEFT: 'left', pygame.K_UP: 'up',
             pygame.K_RIGHT: 'right', pygame.K_DOWN: 'down',
@@ -208,16 +210,18 @@ def run_pygame(pygame):
         pygame.quit()
 
 
-def run_tkinter():
+def run_tkinter(*, chinese=True):
     import tkinter as tk
     from tkinter import font
 
     root = tk.Tk()
-    root.title('大禮堂防衛戰 | Auditorium Defense')
+    root.title('大禮堂防衛戰' if chinese else 'Auditorium Defense')
     root.resizable(False, False)
     widget = tk.Canvas(root, width=WIDTH, height=HEIGHT, highlightthickness=0, background=BG)
     widget.pack()
-    interface = Interface(TkCanvas(widget, font.families(root)))
+    canvas = TkCanvas(widget, font.families(root))
+    canvas.chinese = chinese
+    interface = Interface(canvas)
     root.bind('<KeyPress>', lambda event: interface.key_down(normalize_key(event.keysym)))
     root.bind('<KeyRelease>', lambda event: interface.key_up(normalize_key(event.keysym)))
     root.bind('<FocusOut>', lambda event: interface.focus_lost())
@@ -243,13 +247,13 @@ def run_tkinter():
     root.mainloop()
 
 
-def main():
+def main(*, chinese=True):
     os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
     try:
         import pygame
     except ModuleNotFoundError as error:
         if error.name != 'pygame':
             raise
-        run_tkinter()
+        run_tkinter(chinese=chinese)
     else:
-        run_pygame(pygame)
+        run_pygame(pygame, chinese=chinese)
