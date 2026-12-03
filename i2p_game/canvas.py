@@ -128,6 +128,14 @@ def _actor_mask(pygame, sprite):
     return pygame.mask.from_surface(sprite, 0)
 
 
+@lru_cache(maxsize=48)
+def _ghost_sprite(pygame, art, size):
+    ghost = pygame.transform.scale(art, size)
+    # Scale the sprite's own alpha so transparent pixels never darken the scene.
+    ghost.fill((255, 255, 255, 128), special_flags=pygame.BLEND_RGBA_MULT)
+    return ghost
+
+
 @lru_cache(maxsize=256)
 def _damage_outline(pygame, font, value, edge, color):
     glyph = _damage_glyph(font, value, '#ffffff')
@@ -210,27 +218,18 @@ class PygameCanvas:
         self.screen.fill(color)
 
     @contextmanager
-    def opacity_layer(self, bounds, opacity, *, scene_bounds, fill, backdrop):
-        """Composite the map overlay and supply a backdrop where there is no terrain."""
+    def opacity_layer(self, bounds, opacity, *, fill):
+        """Composite a translucent UI layer over the existing framebuffer."""
         screen = self.screen
         panel = self.pg.Rect(*(n * RENDER_SCALE for n in self._zoom_view_pixels(bounds)))
-        scene = self.pg.Rect(*(n * RENDER_SCALE for n in self._zoom_view_pixels(scene_bounds)))
-        layer = self.pg.Surface(panel.size, depth=screen)
+        layer = self.pg.Surface(panel.size, self.pg.SRCALPHA)
         layer.fill(fill)
         self.screen = layer
         try:
             yield
         finally:
             self.screen = screen
-        visible = panel.clip(scene)
-        if not visible:
-            screen.fill(backdrop, panel)
-        else:
-            screen.fill(backdrop, (panel.left, panel.top, panel.width, visible.top - panel.top))
-            screen.fill(backdrop, (panel.left, visible.bottom, panel.width, panel.bottom - visible.bottom))
-            screen.fill(backdrop, (panel.left, visible.top, visible.left - panel.left, visible.height))
-            screen.fill(backdrop, (visible.right, visible.top, panel.right - visible.right, visible.height))
-        layer.set_alpha(opacity)
+        layer.fill((255, 255, 255, opacity), special_flags=self.pg.BLEND_RGBA_MULT)
         screen.blit(layer, panel.topleft)
 
     @contextmanager
@@ -610,6 +609,13 @@ class PygameCanvas:
         position = int((x - width / self.scale / 2) * self.scale), int(top * self.scale)
         self._blit_actor(art, position, slot_owner)
         return foot_y - self.art_content_heights[name]
+
+    def ghost_sprite(self, name, x, foot_y, zoom):
+        source = self.art if zoom == 1 or self.zoom_renderer is None else self.zoom_renderer.art
+        size = tuple(max(1, round(length * self.scale * zoom)) for length in SPRITE_SIZES[name])
+        ghost = _ghost_sprite(self.pg, source[name], size)
+        position = int(x * self.scale - size[0] / 2), int(foot_y * self.scale - size[1])
+        self.screen.blit(ghost, position)
 
     def _blit_actor(self, sprite, position, owner=None):
         self.screen.blit(sprite, position)
@@ -1069,6 +1075,7 @@ class TkCanvas:
             if (art.width(), art.height()) != size:
                 self.art[name] = self._resize_photo(art, *size)
         self.portrait_cache = {}
+        self.ghost_art = {}
         self.terrain_layers = {}
         self.terrain_mask = None
         self.boss_walk_art = {}
@@ -1178,6 +1185,17 @@ class TkCanvas:
         top = foot_y - art.height()
         self.image(name, x - art.width() / 2, top)
         return top
+
+    def ghost_sprite(self, name, x, foot_y, zoom):
+        if name not in self.ghost_art:
+            art = self.art[name].copy()
+            for py in range(art.height()):
+                for px in range(py % 2, art.width(), 2):
+                    art.transparency_set(px, py, True)
+            self.ghost_art[name] = art
+        ghost = self.ghost_art[name]
+        self.canvas.create_image(x - ghost.width() / 2, foot_y - ghost.height(),
+                                 image=ghost, anchor='nw')
 
     def defender_sprite(self, x, foot_y, frame, facing_right):
         source = self.art['defender']

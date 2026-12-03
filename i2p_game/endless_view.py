@@ -161,8 +161,7 @@ def draw_minimap(canvas, camera, field, player, base, enemies=(), bosses=(), dro
     bounds = minimap_bounds(camera.viewport)
     opacity = round(255 * 0.7)
     if hasattr(canvas, 'opacity_layer'):
-        with canvas.opacity_layer(bounds, opacity, scene_bounds=camera.screen_bounds,
-                                  fill='#10262d', backdrop='#263b3f'):
+        with canvas.opacity_layer(bounds, opacity, fill='#10262d'):
             local = Camera((0, 0, *bounds[2:]), bounds)
             _draw_minimap(WorldCanvas(canvas, local), bounds, camera.bounds, field,
                           player, base, enemies, bosses, drops)

@@ -5,8 +5,11 @@ from .config import (
 )
 from .interface import Interface
 from .canvas import PygameCanvas, TkCanvas
-from time import perf_counter
+from math import ceil
+from time import perf_counter, sleep
 import os
+
+FRAME_INTERVAL = 1 / 60
 
 KEY_NAMES = {
     'return': 'enter',
@@ -109,7 +112,6 @@ def run_pygame(pygame, *, chinese=True):
         initial_size = initial_window_size(pygame)
         screen = pygame.display.set_mode(initial_size, pygame.RESIZABLE)
         pygame.display.set_caption('大禮堂防衛戰' if chinese else 'Auditorium Defense')
-        clock = pygame.time.Clock()
         canvas = PygameCanvas(pygame, screen)
         canvas.chinese = chinese
         interface = Interface(canvas)
@@ -120,8 +122,14 @@ def run_pygame(pygame, *, chinese=True):
         windows_keys = set()
         window_focused = True
         pointer_visible = True
+        previous = perf_counter()
         while True:
-            dt = clock.tick(60) / 1000
+            now = perf_counter()
+            while now - previous < FRAME_INTERVAL:
+                sleep(FRAME_INTERVAL - (now - previous))
+                now = perf_counter()
+            dt = now - previous
+            previous = now
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     return
@@ -230,18 +238,19 @@ def run_tkinter(*, chinese=True):
     widget.bind('<ButtonRelease-1>', lambda event: interface.release_pointer())
     widget.bind('<Motion>', lambda event: setattr(interface, 'pointer', (event.x, event.y)))
     widget.bind('<Leave>', lambda event: setattr(interface, 'pointer', (-1, -1)))
-    previous = perf_counter()
+    previous = None
 
     def frame():
         nonlocal previous
         now = perf_counter()
-        interface.tick(now - previous)
+        interface.tick(now - previous if previous is not None else 0.0)
         interface.draw()
         if interface.quit_requested:
             root.destroy()
             return
         previous = now
-        root.after(16, frame)
+        remaining = max(0.0, FRAME_INTERVAL - (perf_counter() - now))
+        root.after(ceil(remaining * 1000), frame)
 
     frame()
     root.mainloop()

@@ -44,6 +44,8 @@ PAD_HIT_RADIUS = 30
 DEVELOPER_PANEL_BOUNDS = (640, 84, 488, 560)
 DEVELOPER_CANCEL_BOUNDS = (WIDTH - 188, 98, 164, 38)
 DEVELOPER_SLIDE_DURATION = 0.24
+ENEMY_FOOT_OFFSET = 8
+BOSS_FOOT_OFFSET = 24
 DEVELOPER_RESOURCE_STEPS = (1, 10, 100, 1000)
 TUTORIAL_TRANSITION_DELAY = 1.6
 BOSS_PHASE_ATTACKS = (
@@ -109,6 +111,9 @@ class Interface:
         self.night_alert = None
         self.game_speed = 1.0
         self.game_speeds = (1.0, 1.5, 2.0)
+        self.fps = None
+        self.fps_sample_time = 0.0
+        self.fps_sample_frames = 0
         self.endless_zoom = self.endless_zoom_target = 0.0
         self.base_damage_flash = 0.0
         self.encyclopedia_return_phase = 'title'
@@ -1108,6 +1113,13 @@ class Interface:
             self.clear_prepare_focus()
 
     def tick(self, dt, movement_keys=None):
+        if dt > 0:
+            self.fps_sample_time += dt
+            self.fps_sample_frames += 1
+            if self.fps_sample_time >= 0.5:
+                self.fps = round(self.fps_sample_frames / self.fps_sample_time)
+                self.fps_sample_time = 0.0
+                self.fps_sample_frames = 0
         frame_dt = min(dt, 0.05)
         zoom_delta = self.endless_zoom_target - self.endless_zoom
         if abs(zoom_delta) < 0.001:
@@ -1376,7 +1388,7 @@ class Interface:
                 draw.circle(x, y, radius + 4, '#427085', outline=BLUE)
             draw.circle(x, y, radius, '#63323c', outline=kind.color, width=2)
             pose_x, pose_y = posed_position(x, y, enemy.attack_pose)
-            sprite_foot = pose_y + (24 if kind.boss else 8)
+            sprite_foot = pose_y + (BOSS_FOOT_OFFSET if kind.boss else ENEMY_FOOT_OFFSET)
             if kind.boss:
                 eggs = game.orbiting_eggs(enemy)
                 dormant = enemy.stunned > 0
@@ -1386,7 +1398,7 @@ class Interface:
                 wave = game.crack_wave_for(enemy)
                 club_angle = wave.club_angle if wave is not None and enemy.hp > 0 else None
                 if club_angle is not None:
-                    sprite_foot = y + 24
+                    sprite_foot = y + BOSS_FOOT_OFFSET
                     sprite_top = draw.boss_sprite(
                         x, sprite_foot, None, wave.facing_right, club_angle=club_angle
                     )
@@ -1663,6 +1675,8 @@ class Interface:
         self.text(742, 39, f'{game.base_hp} / {MAX_BASE_HP}', 15, TEXT, 'e')
         self.pixel_meter(548, 55, 194, 17, game.base_hp / MAX_BASE_HP,
                          AUDITORIUM_METER, segments=10)
+        fps = str(self.fps) if self.fps is not None else '—'
+        self.text(777, 54, f'{fps} FPS', 12, MUTED, 'center')
         self.draw_resource_counter(813, ('零件', 'PARTS'), game.parts, energy=False)
         self.draw_resource_counter(900, ('能量', 'ENERGY'), game.energy, energy=True)
         if game.phase in ('combat', 'prepare'):
@@ -2393,7 +2407,7 @@ class Interface:
     def set_developer_open(self, opened):
         self.developer_open = opened
         self.developer_placing_enemy = False
-        self.developer_slide = 0.0
+        self.developer_slide = 1.0 if opened else 0.0
         self.developer_buttons = ()
         self.buttons.clear()
         self.release_pointer()
@@ -2462,21 +2476,20 @@ class Interface:
         self.label(x + width / 2, y + height + 17, '點戰場連續放置',
                    'Click to place repeatedly', 12, MUTED, 'center')
 
-        px, py = self.pointer
-        if not inside(px, py, (0, 0, WIDTH, HEIGHT)) or inside(px, py, dock):
+    def draw_developer_ghost(self, pointer):
+        point = self.developer_world_point(*pointer)
+        if point is None:
             return
         kind = ENEMY_KINDS[self.developer_enemy_kind]
-        valid = self.developer_world_point(px, py) is not None
-        if self.developer_enemy_kind == BOSS_KIND:
-            valid = valid and not self.living_bosses()
-        accent = kind.color if valid else MUTED
-        icon_x = max(4, min(WIDTH - 44, px - 20))
-        icon_y = py - 52 if py >= 56 else py + 12
-        self.pixel_frame((icon_x, icon_y, 40, 40), FRAME_INK, accent, step=3, rim=1)
-        self.canvas.portrait(kind.artwork, icon_x + 4, icon_y + 4, 32)
-        if valid:
-            self.canvas.circle(px, py, 7, None, outline=FRAME_INK, width=3)
-            self.canvas.circle(px, py, 7, None, outline=accent)
+        blocked = kind.boss and bool(self.living_bosses())
+        center_x, center_y = pointer
+        foot = point[0], point[1] + (BOSS_FOOT_OFFSET if kind.boss else ENEMY_FOOT_OFFSET)
+        camera = self.battle_camera
+        bounds = camera.screen_bounds if camera else FIELD
+        foot_x, foot_y = camera.to_screen(*foot) if camera else foot
+        with self.canvas.world_clip(bounds):
+            self.canvas.circle(center_x, center_y, 7, None, outline=RED if blocked else kind.color)
+            self.canvas.ghost_sprite(kind.artwork, foot_x, foot_y, camera.scale if camera else 1)
 
     def draw_developer_panel(self):
         game = self.game
@@ -2615,7 +2628,7 @@ class Interface:
             color = GOLD if index % 2 == 0 else '#b8f5ff'
             self.canvas.line(start, end, color, width=2)
 
-    def draw_gameplay(self):
+    def draw_gameplay(self, placement_pointer=None):
         game = self.game
         self.draw_battlefield()
         if self.base_damage_flash and game.phase in ('combat', 'prepare', 'upgrade', 'loss'):
@@ -2623,6 +2636,8 @@ class Interface:
             strength = remaining * (0.72 + 0.28 * cos((1 - remaining) * 4 * pi))
             self.canvas.damage_vignette(FIELD, strength)
         self.draw_hud()
+        if placement_pointer is not None:
+            self.draw_developer_ghost(placement_pointer)
         self.draw_endless_minimap()
         self.draw_boss_bar()
         self.draw_side()
@@ -2674,7 +2689,7 @@ class Interface:
             pointer, focus = self.pointer, self.focused_button_index
             self.pointer, self.focused_button_index = (-1, -1), None
             try:
-                self.draw_gameplay()
+                self.draw_gameplay(pointer if self.developer_placing_enemy else None)
             finally:
                 self.pointer, self.focused_button_index = pointer, focus
         else:
