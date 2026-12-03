@@ -48,10 +48,10 @@ class Camera:
         return (left - margin <= x < left + width + margin
                 and top - margin <= y < top + height + margin)
 
-    def contains_box(self, x, y, width, height):
+    def intersects_box(self, x, y, width, height):
         left, top, view_width, view_height = self.bounds
-        return (left <= x and x + width <= left + view_width
-                and top <= y and y + height <= top + view_height)
+        return (x < left + view_width and x + width > left
+                and y < top + view_height and y + height > top)
 
 
 class WorldCanvas:
@@ -69,6 +69,13 @@ class WorldCanvas:
     def rect(self, x, y, *args, **style):
         self.canvas.rect(*self.screen_point(x, y), *args, **style)
 
+    def draw_occluding_rects(self, x, y, runs):
+        if self.text_camera is not None:
+            self.canvas.draw_occluding_rects(*self.screen_point(x, y), runs)
+        else:
+            for left, top, width, height, color in runs:
+                self.rect(x + left, y + top, width, height, color)
+
     def circle(self, x, y, *args, **style):
         self.canvas.circle(*self.screen_point(x, y), *args, **style)
 
@@ -85,14 +92,17 @@ class WorldCanvas:
         self._world_text(self.text_canvas.text, x, y, value, size, color, anchor, latin_scale)
 
     def damage_text(self, x, y, value, size, color, outline):
-        self._world_text(self.text_canvas.damage_text, x, y, value, size, color, outline)
+        if self.text_camera is not None:
+            zoom = self.text_camera.scale
+            size = max(10, round(size * zoom)) / zoom
+        self.canvas.damage_text(*self.screen_point(x, y), value, size, color, outline)
 
-    def slot_number(self, x, y, value, size, color):
+    def slot_number(self, x, y, value, size, color, owner=None):
         if self.text_camera is None:
             self.canvas.text(*self.screen_point(x, y), value, size, color, 'center')
         else:
             position = self.text_camera.to_screen(x, y)
-            args = (*position, value, size, color)
+            args = (*position, value, size, color, owner)
             self.pending_overlays.append((self.text_canvas.draw_zoomed_slot_number, args))
 
     def _world_text(self, draw, x, y, value, size, *style):
@@ -121,11 +131,20 @@ class WorldCanvas:
     def terrain_details(self, name, x, y):
         self.canvas.terrain_details(name, *self.screen_point(x, y))
 
-    def sprite(self, name, x, foot_y, *, occludes_slots=False):
+    def sprite(self, name, x, foot_y, *, slot_owner=None):
         return self.canvas.sprite(name, *self.screen_point(x, foot_y),
-                                  occludes_slots=occludes_slots) - self.screen_origin_y
+                                  slot_owner=slot_owner) - self.screen_origin_y
 
     def defender_sprite(self, x, foot_y, frame, facing_right):
+        if self.text_camera is not None:
+            art, (px, py), top = self.canvas.defender_sprite_frame(
+                *self.screen_point(x, foot_y), frame, facing_right
+            )
+            left, top_edge, _, _ = self.text_camera.screen_bounds
+            zoom = self.text_camera.scale / self.canvas.scale
+            args = art, left + px * zoom, top_edge + py * zoom, zoom
+            self.pending_overlays.append((self.text_canvas.draw_zoomed_defender, args))
+            return top - self.screen_origin_y
         return self.canvas.defender_sprite(
             *self.screen_point(x, foot_y), frame, facing_right
         ) - self.screen_origin_y
@@ -139,7 +158,21 @@ def minimap_bounds(viewport):
 
 
 def draw_minimap(canvas, camera, field, player, base, enemies=(), bosses=(), drops=()):
-    x, y, width, height = minimap_bounds(camera.viewport)
+    bounds = minimap_bounds(camera.viewport)
+    opacity = round(255 * 0.7)
+    if hasattr(canvas, 'opacity_layer'):
+        with canvas.opacity_layer(bounds, opacity, scene_bounds=camera.screen_bounds,
+                                  fill='#10262d', backdrop='#263b3f'):
+            local = Camera((0, 0, *bounds[2:]), bounds)
+            _draw_minimap(WorldCanvas(canvas, local), bounds, camera.bounds, field,
+                          player, base, enemies, bosses, drops)
+    else:
+        _draw_minimap(canvas, bounds, camera.bounds, field, player, base,
+                      enemies, bosses, drops, opacity)
+
+
+def _draw_minimap(canvas, bounds, view, field, player, base, enemies, bosses, drops, opacity=None):
+    x, y, width, height = bounds
     left, top, world_width, world_height = field
     inset = 5
     scale = min((width - inset * 2) / world_width,
@@ -156,16 +189,22 @@ def draw_minimap(canvas, camera, field, player, base, enemies=(), bosses=(), dro
         canvas.polygon(((cx, cy - radius), (cx + radius, cy), (cx, cy + radius),
                         (cx - radius, cy)), color)
 
-    canvas.translucent_rect(x, y, width, height, '#10262d', 239)
+    if opacity is None:
+        canvas.rect(x, y, width, height, '#10262d')
+    else:
+        canvas.translucent_rect(x, y, width, height, '#10262d', opacity)
     # Single-pixel bevel leaves the corner markers readable over bright grass.
     canvas.line((x + 1, y), (x + width - 2, y), '#768d86')
     canvas.line((x, y + 1), (x, y + height - 2), '#768d86')
     canvas.line((x + 1, y + height - 1), (x + width - 2, y + height - 1), '#162d32')
     canvas.line((x + width - 1, y + 1), (x + width - 1, y + height - 2), '#162d32')
-    canvas.rect(chart_left, chart_top, chart_width, chart_height, '#31463d')
+    if opacity is None:
+        canvas.rect(chart_left, chart_top, chart_width, chart_height, '#31463d')
+    else:
+        canvas.translucent_rect(chart_left, chart_top, chart_width, chart_height, '#31463d', opacity)
     diamond(*marker(base), 5, '#9fe58d')
     px, py = marker(player)
-    canvas.rect(px - 3, py - 3, 7, 7, '#b8efff')
+    canvas.rect(px - 3, py - 3, 7, 7, '#b8efff', outline='#000000')
     parts_color = '#ffd181'
     energy_color = '#c9b3ff'
     for drop in drops:
@@ -186,7 +225,7 @@ def draw_minimap(canvas, camera, field, player, base, enemies=(), bosses=(), dro
         bx = min(max(bx, chart_left + 3), chart_left + chart_width - 3)
         by = min(max(by, chart_top + 3), chart_top + chart_height - 3)
         diamond(bx, by, 4, boss_color)
-    view_left, view_top, view_width, view_height = camera.bounds
+    view_left, view_top, view_width, view_height = view
     a = marker((view_left, view_top))
     b = marker((view_left + view_width, view_top))
     c = marker((view_left + view_width, view_top + view_height))

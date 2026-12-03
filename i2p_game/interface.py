@@ -1183,12 +1183,6 @@ class Interface:
             draw_terrain(draw, camera, game.field, background, origin)
         base_x, base_y = game.base
         self.draw_courtyard(base_x, base_y, rainy)
-        if game.dev_invincible:
-            self.draw_invincibility_shield((base_x, base_y - 2), 58)
-        draw.sprite('auditorium_logo', base_x, base_y + 40)
-        self.pixel_meter(base_x - 53, base_y - BASE_RADIUS - 14,
-                         106, 14, game.base_hp / MAX_BASE_HP,
-                         AUDITORIUM_METER, segments=6)
         for index, (x, y) in enumerate(self.visible_pads()):
             tower = game.towers[index]
             focused_pad = (
@@ -1200,10 +1194,8 @@ class Interface:
             pad_outline = (self.focus_outline_color(self.prepare_pad_flash_elapsed)
                            if focused_pad else
                            '#54727c' if unlocked else '#765d39')
-            lock_visible = tower is None and not unlocked and (
-                self.battle_camera is None or self.battle_camera.contains_box(x - 10, y - 3, 20, 22)
-            )
-            style = pad_fill, pad_outline, 3 if focused_pad else 2, lock_visible
+            show_lock = tower is None and not unlocked
+            style = pad_fill, pad_outline, 3 if focused_pad else 2, show_lock
             target = draw.canvas if isinstance(draw, WorldCanvas) else draw
             if hasattr(target, 'draw_cached_slot'):
                 center = draw.screen_point(x, y) if isinstance(draw, WorldCanvas) else (x, y)
@@ -1215,12 +1207,27 @@ class Interface:
                     self.draw_slot_number(x, y, str(index + 1), 17, MUTED)
                 else:
                     self.draw_slot_number(x, y - 13, str(index + 1), 12, GOLD)
-            elif not focused_pad:
+        if self.defender_visible():
+            draw.circle(game.player_x, game.player_y, 15, '#224e68', outline=BLUE, width=2)
+        self.draw_slot_numbers()
+        if isinstance(draw, WorldCanvas) and draw.text_camera is not None:
+            self.draw_damage_numbers(camera)
+        if game.dev_invincible:
+            self.draw_invincibility_shield((base_x, base_y - 2), 58)
+        draw.sprite('auditorium_logo', base_x, base_y + 40)
+        self.pixel_meter(base_x - 53, base_y - BASE_RADIUS - 14,
+                         106, 14, game.base_hp / MAX_BASE_HP,
+                         AUDITORIUM_METER, segments=6)
+        for index, (x, y) in enumerate(self.visible_pads()):
+            tower = game.towers[index]
+            focused = (game.phase == 'prepare' and self.prepare_focus_area == 'pad'
+                       and index == self.prepare_focused_pad)
+            if tower is not None and not focused:
                 self.draw_tower(x, y, tower)
 
-    def paint_slot(self, draw, x, y, fill, edge, rim, lock_visible):
+    def paint_slot(self, draw, x, y, fill, edge, rim, show_lock):
         self.pixel_frame((x - 24, y - 24, 48, 48), fill, edge, step=7, rim=rim, canvas=draw)
-        if not lock_visible:
+        if not show_lock:
             return
         y += 8
         draw.rect(x - 4, y - 11, 8, 2, GOLD)
@@ -1264,23 +1271,26 @@ class Interface:
         draw_resource_icon(self.canvas, tooltip_x + 96, cost_y, energy=True)
         self.text(tooltip_x + 108, cost_y, str(energy), 14, PURPLE)
 
-    def draw_slot_number(self, x, y, value, size, color):
+    def draw_slot_number(self, x, y, value, size, color, owner=None):
         camera = self.battle_camera
         if camera is not None:
             zoomed = camera.scale < 1
             font_size = max(12, round(size * camera.scale)) if zoomed else size
-            half_width = (font_size * len(value) * 0.4 + 1) / camera.scale
-            half_height = (font_size / 2 + 1) / camera.scale
-            if not camera.contains_box(x - half_width, y - half_height, 2 * half_width, 2 * half_height):
+            half_width = (font_size * (len(value) + 1) / 2 + 1) / camera.scale
+            half_height = (font_size / 2 + 2) / camera.scale
+            if not camera.intersects_box(x - half_width, y - half_height, 2 * half_width, 2 * half_height):
                 return
             size = font_size
-        self.slot_numbers.append((x, y, value, size, color))
+        if owner is not None and (camera is None or camera.scale == 1):
+            self.text(x, y, value, size, color, 'center')
+            return
+        self.slot_numbers.append((x, y, value, size, color, owner))
 
     def draw_slot_numbers(self):
         draw = self.canvas
-        for x, y, value, size, color in self.slot_numbers:
+        for x, y, value, size, color, owner in self.slot_numbers:
             if isinstance(draw, WorldCanvas):
-                draw.slot_number(x, y, value, size, color)
+                draw.slot_number(x, y, value, size, color, owner)
             else:
                 draw.text(x, y, value, size, color, 'center')
         self.slot_numbers.clear()
@@ -1289,7 +1299,8 @@ class Interface:
         draw = self.canvas
         defense = DEFENSES[tower.kind]
         pose_x, pose_y = posed_position(x, y, tower.attack_pose)
-        draw.sprite(defense.artwork, pose_x, pose_y + 22)
+        owner = id(tower)
+        draw.sprite(defense.artwork, pose_x, pose_y + 22, slot_owner=owner)
         level = str(tower.upgrade_level)
         label_x, label_y = x + 17, y - 17
         badge_width = badge_height = 16
@@ -1298,7 +1309,7 @@ class Interface:
             badge_height = max(16, 14 / self.battle_camera.scale)
         self.pixel_frame((label_x - badge_width / 2, label_y - badge_height / 2,
                           badge_width, badge_height), FRAME_INSET, defense.color, step=2, rim=1)
-        self.draw_slot_number(label_x, label_y, level, 10, TEXT)
+        self.draw_slot_number(label_x, label_y, level, 10, TEXT, owner)
         if tower.locked:
             draw.circle(x, y, 30, '#141b20', outline=RED, width=3)
             self.text(x, y, 'X', 21, RED, 'center')
@@ -1335,7 +1346,7 @@ class Interface:
                     spark_x, spark_y = x + 10, y - 6
                     draw.rect(spark_x - 2, spark_y, 5, 1, glint)
                     draw.rect(spark_x, spark_y - 2, 1, 5, glint)
-            draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15)
+            draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15, occludes_numbers=True)
         if game.phase == 'prepare':
             index = self.prepare_focused_pad
             tower = game.towers[index]
@@ -1351,9 +1362,6 @@ class Interface:
                 if reach > 0:
                     draw.range_indicator(x, y, reach, '#ffffff')
                 self.draw_tower(x, y, tower)
-        defender_visible = game.hurt_wait <= 0 or int(game.hurt_wait * 24) % 2 == 0
-        if defender_visible:
-            draw.circle(game.player_x, game.player_y, 15, '#224e68', outline=BLUE, width=2)
         self.draw_slot_numbers()
         for enemy in game.enemies:
             kind = ENEMY_KINDS[enemy.kind]
@@ -1393,7 +1401,7 @@ class Interface:
                     if egg_y >= y:
                         draw_orbit_egg(draw, egg_x, egg_y, angle, dormant=dormant)
             else:
-                sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot, occludes_slots=True)
+                sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot)
             if enemy.knockback_effect > 0:
                 icon_x = (x - radius - 25 if x > game.base[0]
                           else x + radius + 3)
@@ -1442,7 +1450,7 @@ class Interface:
         for egg_x, egg_y in eggs:
             if egg_y < y:
                 self.draw_player_egg(egg_x, egg_y)
-        if defender_visible:
+        if self.defender_visible():
             frame = defender_frame_at(game.player_walk_distance) if game.player_walking else None
             sprite_top = draw.defender_sprite(pose_x, pose_y + 7, frame, game.player_facing_right)
         for egg_x, egg_y in eggs:
@@ -1453,7 +1461,11 @@ class Interface:
         for effect in game.attack_effects:
             if effect.style not in GROUND_EFFECTS:
                 self.combat_fx.draw(effect)
-        for number in game.damage_numbers:
+        if not isinstance(draw, WorldCanvas) or draw.text_camera is None:
+            self.draw_damage_numbers(camera)
+
+    def draw_damage_numbers(self, camera):
+        for number in self.game.damage_numbers:
             if camera is not None and not camera.contains(number.x, number.y, margin=70):
                 continue
             progress = number.age / number.lifetime
@@ -1486,6 +1498,10 @@ class Interface:
             draw.line(start, end, '#172527', width=4)
             draw.line(start, end, color, width=2)
         draw.rect(x - 1, y - 1, 3, 3, color, outline='#172527')
+
+    def defender_visible(self):
+        wait = self.game.hurt_wait
+        return wait <= 0 or int(wait * 24) % 2 == 0
 
     def draw_player_egg(self, x, y):
         self.pixel_box((x - 8, y + 8, 16, 4), '#284c58', 1)

@@ -44,13 +44,13 @@ class CombatEffects:
     def __init__(self, canvas):
         self.canvas = canvas
 
-    def diamond(self, point, direction, length, width, color, outline=None):
+    def diamond(self, point, direction, length, width, color, outline=None, *, occludes_numbers=False):
         self.canvas.polygon((
             shift(point, direction, length),
             shift(point, direction, 0, width),
             shift(point, direction, -length),
             shift(point, direction, 0, -width),
-        ), color, outline=outline)
+        ), color, outline=outline, occludes_numbers=occludes_numbers)
 
     def sparks(self, point, progress, palette, reach, count=7, turn=0.0):
         dark, mid, light = palette
@@ -295,7 +295,7 @@ class CombatEffects:
             scale = projectile.radius / 7 if speed_bolt else 1
             self.diamond(point, aim, (12 if speed_bolt else 9) * scale,
                          (4 if speed_bolt else 7) * scale,
-                         mid, outline=dark)
+                         mid, outline=dark, occludes_numbers=True)
             self.diamond(shift(point, aim, 2 * scale), aim, 6 * scale,
                          (2 if speed_bolt else 4) * scale, light)
 

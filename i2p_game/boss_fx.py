@@ -32,7 +32,7 @@ def draw_orbit_egg(canvas, x, y, angle, dormant=False):
         (x + 11, y - 2), (x + 11, y + 7), (x + 7, y + 11),
         (x - 7, y + 11), (x - 11, y + 7), (x - 11, y - 2),
         (x - 8, y - 9),
-    ), darkness, outline=rim)
+    ), darkness, outline=rim, occludes_numbers=True)
     canvas.sprite('egg', x, y + 10)
     if dormant:
         canvas.rect(x - 6, y - 15, 12, 2, '#b0c7cc')

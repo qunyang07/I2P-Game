@@ -64,6 +64,10 @@ def _icon_runs(energy, scale):
     return tuple(runs)
 
 
-def draw_resource_icon(canvas, x, y, *, energy, scale=1.0):
-    for left, top, width, height, color in _icon_runs(energy, scale):
+def draw_resource_icon(canvas, x, y, *, energy, scale=1.0, occludes_numbers=False):
+    runs = _icon_runs(energy, scale)
+    if occludes_numbers and hasattr(canvas, 'draw_occluding_rects'):
+        canvas.draw_occluding_rects(x, y, runs)
+        return
+    for left, top, width, height, color in runs:
         canvas.rect(x + left, y + top, width, height, color)
