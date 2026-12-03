@@ -42,7 +42,7 @@ After a daytime Endless wave, there is a 12% chance that the next wave will be a
 
 ## Developer mode
 
-During combat, preparation, or an upgrade choice, press **F3** to open the developer panel. The game pauses while the panel is open. Choose a resource step of **1**, **10**, **100**, or **1000**, then use the **−** and **+** buttons next to parts or energy. The keyboard **−** and **+** shortcuts adjust both resources by that step. Changing waves clears the battlefield and starts the selected wave. Choose an enemy with the arrow keys, then select **Place** and click the battlefield to place it and close the panel. Only one Boss can be placed at a time. Click outside the panel or press **F3** to close it. **Esc** cancels placement or closes the panel.
+During combat, preparation, or an upgrade choice, press **F3** to open the developer panel. The game pauses while the panel is open. Choose a resource step of **1**, **10**, **100**, or **1000**, then use the **−** and **+** buttons next to parts or energy. The keyboard **−** and **+** shortcuts adjust both resources by that step. Changing waves clears the battlefield and starts the selected wave. In combat or preparation, choose an enemy with the arrow keys and select **Place**. The panel slides to the right and the enemy preview follows the cursor. Click the battlefield to place enemies repeatedly. Select **Cancel placement** or press **Esc** to return to the panel. Only one Boss can be placed at a time. Outside placement mode, click outside the panel or press **F3** to close it.
 
 ## Combat and upgrades
 

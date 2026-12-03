@@ -123,6 +123,11 @@ def _damage_glyph(font, value, color):
     return font.render(value, False, color)
 
 
+@lru_cache(maxsize=128)
+def _actor_mask(pygame, sprite):
+    return pygame.mask.from_surface(sprite, 0)
+
+
 @lru_cache(maxsize=256)
 def _damage_outline(pygame, font, value, edge, color):
     glyph = _damage_glyph(font, value, '#ffffff')
@@ -158,6 +163,8 @@ class PygameCanvas:
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
         self.world_surface = None
+        self.slot_occluders = None
+        self.zoom_slot_coverage = None
         self.zoom_samples = None
         self.world_renderer = None
         self.zoom_renderer = None
@@ -182,6 +189,7 @@ class PygameCanvas:
         self.number_fonts = {}
         self.number_cell_widths = {}
         self.portrait_cache = {}
+        self.slot_tiles = {}
 
         # 測試字型能否正常渲染中文字
         test_font = pygame.font.Font(self.font_files['cjk'], round(20 * self.scale))
@@ -234,7 +242,7 @@ class PygameCanvas:
         return self.world_renderer
 
     @contextmanager
-    def scaled_world_view(self, world_size, view_size, screen_bounds):
+    def scaled_world_view(self, world_size, render_size, view_size, screen_bounds):
         """Render zoomed entities at high resolution over cached map-resolution terrain."""
         screen = self.screen
         if self.zoom_renderer is None:
@@ -245,41 +253,105 @@ class PygameCanvas:
         surface_size = tuple(int(length * renderer.scale) for length in world_size)
         if self.world_surface is None or self.world_surface.get_size() != surface_size:
             self.world_surface = self.pg.Surface(surface_size, depth=screen)
-        source_size = tuple(int(length * renderer.scale) for length in view_size)
+        source_size = tuple(int(length * renderer.scale) for length in render_size)
         source = self.world_surface.subsurface((0, 0, *source_size))
         renderer.screen = source
+        renderer.slot_occluders = []
         try:
             yield renderer
         finally:
             renderer.screen = None
-        self._present_zoomed_world(source, screen_bounds)
+        visible_size = tuple(int(length * renderer.scale) for length in view_size)
+        self._present_zoomed_world(source, visible_size, screen_bounds, renderer.slot_occluders)
+        renderer.slot_occluders = None
 
-    def _present_zoomed_world(self, source, bounds):
-        """Blend two offset samples at display resolution to soften pixel jumps."""
+    def _zoom_view_pixels(self, bounds):
         left, top, width, height = bounds
         display_scale = self.display_scale()
         x, y = round(left * display_scale), round(top * display_scale)
         right = round((left + width) * display_scale)
         bottom = round((top + height) * display_scale)
-        size = right - x, bottom - y
+        return x, y, right - x, bottom - y
+
+    @contextmanager
+    def zoom_overlay_clip(self, bounds):
+        previous = self.screen.get_clip()
+        pixels = self.pg.Rect(*(n * RENDER_SCALE for n in self._zoom_view_pixels(bounds)))
+        self.screen.set_clip(previous.clip(pixels))
+        try:
+            yield
+        finally:
+            self.screen.set_clip(previous)
+
+    def _present_zoomed_world(self, source, visible_size, bounds, slot_occluders=()):
+        """Blend equal-sized samples, using the extra render margin for the second sample."""
+        x, y, width, height = self._zoom_view_pixels(bounds)
+        size = width, height
         if self.zoom_samples is None:
             self.zoom_samples = tuple(
                 self.pg.Surface(self.display.get_size(), depth=self.screen) for _ in range(2)
             )
         first, second = (sample.subsurface((0, 0, *size)) for sample in self.zoom_samples)
-        sample_width, sample_height = source.get_width() - 1, source.get_height() - 1
-        self.pg.transform.scale(source.subsurface((0, 0, sample_width, sample_height)), size, first)
-        self.pg.transform.scale(source.subsurface((1, 1, sample_width, sample_height)), size, second)
-        second.set_alpha(128)
-        first.blit(second, (0, 0))
+        dx = int(source.get_width() > visible_size[0])
+        dy = int(source.get_height() > visible_size[1])
+        self.zoom_slot_coverage = None
+        if slot_occluders:
+            source_width, source_height = visible_size
+            mask = self.pg.Mask(source.get_size())
+            coverage = []
+            for sprite, (sx, sy) in slot_occluders:
+                left = (sx - dx) * width // source_width
+                top = (sy - dy) * height // source_height
+                right = -(-(sx + sprite.get_width()) * width // source_width)
+                bottom = -(-(sy + sprite.get_height()) * height // source_height)
+                rect = self.pg.Rect(x + left, y + top, right - left, bottom - top)
+                rect = rect.clip((x, y, width, height))
+                if rect:
+                    mask.draw(_actor_mask(self.pg, sprite), (sx, sy))
+                    coverage.append(rect)
+            if coverage:
+                self.zoom_slot_coverage = mask, coverage, (x, y), size, visible_size, (dx, dy)
+        self.pg.transform.scale(source.subsurface((0, 0, *visible_size)), size, first)
+        if dx or dy:
+            self.pg.transform.scale(source.subsurface((dx, dy, *visible_size)), size, second)
+            second.set_alpha(128)
+            first.blit(second, (0, 0))
         target_size = tuple(length * RENDER_SCALE for length in size)
         target = self.screen.subsurface((x * RENDER_SCALE, y * RENDER_SCALE, *target_size))
         self.pg.transform.scale(first, target_size, target)
 
-    def draw_zoomed_health_bar(self, x, y, width, height, zoom, fraction, color,
-                               border, palette, segments):
-        """Snap the frame and fill to one display-pixel grid."""
+    def draw_zoomed_slot_number(self, x, y, value, size, color):
+        """Draw crisp digits and preserve any actor pixels sampled above them."""
+        if self.zoom_slot_coverage is None:
+            self.text(x, y, value, size, color, 'center')
+            return
+        mask, coverage, (left, top), (w, h), (sw, sh), (dx, dy) = self.zoom_slot_coverage
         scale = self.display_scale()
+        digit_rect = self.pg.Rect(0, 0, round((len(value) + 1) * size * scale),
+                                  round((size + 4) * scale))
+        digit_rect.center = round(x * scale), round(y * scale)
+        matches = digit_rect.collidelistall(coverage)
+        if not matches:
+            self.text(x, y, value, size, color, 'center')
+            return
+        overlap = digit_rect.clip(coverage[matches[0]].unionall([coverage[i] for i in matches[1:]]))
+        original = self.screen.subsurface(tuple(n * RENDER_SCALE for n in overlap)).copy()
+        self.text(x, y, value, size, color, 'center')
+        for py in range(overlap.top, overlap.bottom):
+            row = (py - top) * sh // h
+            for px in range(overlap.left, overlap.right):
+                col = (px - left) * sw // w
+                if mask.get_at((col, row)) or mask.get_at((col + dx, row + dy)):
+                    dest = px * RENDER_SCALE, py * RENDER_SCALE
+                    crop = ((px - overlap.left) * RENDER_SCALE, (py - overlap.top) * RENDER_SCALE,
+                            RENDER_SCALE, RENDER_SCALE)
+                    self.screen.blit(original, dest, crop)
+
+    def draw_aligned_health_bar(self, x, y, width, height, zoom, fraction, color,
+                                border=0, *, palette=None, segments=0):
+        """Snap the frame and fill to the same pixel grid on either render target."""
+        quantum = RENDER_SCALE if self.display is not None else 1
+        scale = self.scale / quantum
         unit = scale * zoom
         width_px = max(1, round(width * unit))
         # Keep a row each for the highlight, fill, and shadow at full zoom-out.
@@ -289,7 +361,7 @@ class PygameCanvas:
         fraction = max(0, min(1, fraction))
 
         def fill(color, x, y, width, height):
-            self.screen.fill(color, tuple(n * RENDER_SCALE for n in (x, y, width, height)))
+            self.screen.fill(color, tuple(n * quantum for n in (x, y, width, height)))
 
         if segments:
             def notched_box(color, x, y, width, height):
@@ -379,6 +451,7 @@ class PygameCanvas:
         self.number_fonts.clear()
         self.number_cell_widths.clear()
         self.portrait_cache.clear()
+        self.slot_tiles.clear()
 
     def _new_render_surface(self):
         width, height = self.display.get_size()
@@ -498,11 +571,21 @@ class PygameCanvas:
             (int(x * self.scale), int(y * self.scale)),
         )
 
-    def sprite(self, name, x, foot_y):
-        width, height = self.art[name].get_size()
+    def sprite(self, name, x, foot_y, *, occludes_slots=False):
+        art = self.art[name]
+        width, height = art.get_size()
         top = foot_y - height / self.scale
-        self.image(name, x - width / self.scale / 2, top)
+        position = int((x - width / self.scale / 2) * self.scale), int(top * self.scale)
+        if occludes_slots:
+            self._blit_actor(art, position)
+        else:
+            self.screen.blit(art, position)
         return foot_y - self.art_content_heights[name]
+
+    def _blit_actor(self, sprite, position):
+        self.screen.blit(sprite, position)
+        if self.slot_occluders is not None:
+            self.slot_occluders.append((sprite, position))
 
     def defender_sprite(self, x, foot_y, frame, facing_right):
         source = self.art['defender']
@@ -522,9 +605,9 @@ class PygameCanvas:
             self.defender_walk_art[key] = art
         if frame is not None:
             foot_y -= defender_walk.bob(frame)
-        self.screen.blit(self.defender_walk_art[key], (
-            int(x * self.scale - width / 2), int(foot_y * self.scale - height),
-        ))
+        art = self.defender_walk_art[key]
+        position = int(x * self.scale - width / 2), int(foot_y * self.scale - height)
+        self._blit_actor(art, position)
         return foot_y - self.art_content_heights['defender']
 
     def boss_sprite(self, x, foot_y, frame, facing_right, club_angle: float | None = None):
@@ -549,7 +632,7 @@ class PygameCanvas:
         sway, lift = motion(frame) if frame is not None else (0, 0)
         x += -sway if facing_right else sway
         foot_y -= lift
-        self.screen.blit(self.boss_walk_art[key], (
+        self._blit_actor(self.boss_walk_art[key], (
             int(x * self.scale - width / 2), int(foot_y * self.scale - height),
         ))
         return foot_y - self.art_content_heights['boss']
@@ -581,18 +664,71 @@ class PygameCanvas:
         art, dx, dy = self.boss_club_art[key]
         left = int(x * self.scale - width / 2)
         top = int(foot_y * self.scale - height)
-        self.screen.blit(bodies[int(facing_right)], (left, top))
-        self.screen.blit(art, (left + dx, top + dy))
+        self._blit_actor(bodies[int(facing_right)], (left, top))
+        self._blit_actor(art, (left + dx, top + dy))
 
     def rect(self, x, y, width, height, color, outline=None, line_width=1):
-        bounds = self.pg.Rect(int(x * self.scale), int(y * self.scale),
-                              int(width * self.scale), int(height * self.scale))
+        scale = self.scale
+        left, top = int(x * scale), int(y * scale)
+        bounds = self.pg.Rect(left, top, int((x + width) * scale) - left,
+                              int((y + height) * scale) - top)
         self.pg.draw.rect(self.screen, color, bounds)
         if outline:
             self.pg.draw.rect(
                 self.screen, outline, bounds,
                 max(1, round(line_width * self.scale)),
             )
+
+    def draw_pixel_frame(self, bounds, fill, edge, ink, highlight, step, rim):
+        """Build each side of the frame on the same pixel grid."""
+        quantum = RENDER_SCALE if self.display is not None else 1
+        scale = self.scale / quantum
+        x, y, width, height = bounds
+        w, h = round(width * scale), round(height * scale)
+        left = round((x + width / 2) * scale - w / 2)
+        top = round((y + height / 2) * scale - h / 2)
+        corner = max(1, round(step * scale))
+        edge_inset = max(1, round(scale))
+        face_inset = max(edge_inset + 1, round((rim + 1) * scale))
+
+        def paint(color, x, y, w, h):
+            self.screen.fill(color, (x * quantum, y * quantum, w * quantum, h * quantum))
+
+        def box(color, inset):
+            width, height = w - 2 * inset, h - 2 * inset
+            if min(width, height) <= 0:
+                return
+            cut = min(corner, (min(width, height) - 1) // 2)
+            x, y = left + inset, top + inset
+            paint(color, x + cut, y, width - 2 * cut, height)
+            paint(color, x, y + cut, width, height - 2 * cut)
+
+        box(ink, 0)
+        box(edge, edge_inset)
+        box(fill, face_inset)
+        bevel_width = w - 2 * (face_inset + corner)
+        face_height = h - 2 * face_inset
+        if bevel_width > 0 and face_height >= 2:
+            bevel = min(edge_inset, face_height // 2)
+            x = left + face_inset + corner
+            paint(highlight, x, top + face_inset, bevel_width, bevel)
+            paint(ink, x, top + h - face_inset - bevel, bevel_width, bevel)
+
+    def draw_cached_slot(self, x, y, style, paint):
+        """Rasterize the frame and lock together before clipping the slot."""
+        key = self.scale, style
+        tile = self.slot_tiles.get(key)
+        if tile is None:
+            size = round(48 * self.scale)
+            tile = self.pg.Surface((size, size), self.pg.SRCALPHA)
+            painter = copy(self)
+            painter.screen, painter.display = tile, None
+            paint(painter, 24, 24, *style)
+            if len(self.slot_tiles) >= 24:
+                del self.slot_tiles[next(iter(self.slot_tiles))]
+            self.slot_tiles[key] = tile
+        half = tile.get_width() / 2
+        self.screen.blit(tile, (round(x * self.scale - half), round(y * self.scale - half)))
 
     def translucent_rect(self, x, y, width, height, color, opacity):
         size = max(1, round(width * self.scale)), max(1, round(height * self.scale))
@@ -973,7 +1109,7 @@ class TkCanvas:
         from tkinter import PhotoImage
         return PhotoImage(master=self.canvas, width=width, height=height)
 
-    def sprite(self, name, x, foot_y):
+    def sprite(self, name, x, foot_y, *, occludes_slots=False):
         art = self.art[name]
         top = foot_y - art.height()
         self.image(name, x - art.width() / 2, top)

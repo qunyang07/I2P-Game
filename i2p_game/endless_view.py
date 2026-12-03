@@ -48,6 +48,11 @@ class Camera:
         return (left - margin <= x < left + width + margin
                 and top - margin <= y < top + height + margin)
 
+    def contains_box(self, x, y, width, height):
+        left, top, view_width, view_height = self.bounds
+        return (left <= x and x + width <= left + view_width
+                and top <= y and y + height <= top + view_height)
+
 
 class WorldCanvas:
     """Translate the world coordinates of draw calls while the HUD stays fixed."""
@@ -82,6 +87,14 @@ class WorldCanvas:
     def damage_text(self, x, y, value, size, color, outline):
         self._world_text(self.text_canvas.damage_text, x, y, value, size, color, outline)
 
+    def slot_number(self, x, y, value, size, color):
+        if self.text_camera is None:
+            self.canvas.text(*self.screen_point(x, y), value, size, color, 'center')
+        else:
+            position = self.text_camera.to_screen(x, y)
+            args = (*position, value, size, color)
+            self.pending_overlays.append((self.text_canvas.draw_zoomed_slot_number, args))
+
     def _world_text(self, draw, x, y, value, size, *style):
         if self.text_camera is None:
             draw(*self.screen_point(x, y), value, size, *style)
@@ -90,15 +103,14 @@ class WorldCanvas:
         font_size = max(10 if value.isdecimal() else 8, round(size * self.text_camera.scale))
         self.pending_overlays.append((draw, (*position, value, font_size, *style)))
 
-    def queue_health_bar(self, x, y, width, height, fraction, color, border=0, *, palette=None, segments=0):
+    def queue_health_bar(self, x, y, width, height, fraction, color, border=0):
         camera = self.text_camera
-        args = (*camera.to_screen(x, y), width, height, camera.scale, fraction,
-                color, border, palette, segments)
-        self.pending_overlays.append((self.text_canvas.draw_zoomed_health_bar, args))
+        args = (*camera.to_screen(x, y), width, height, camera.scale, fraction, color, border)
+        self.pending_overlays.append((self.text_canvas.draw_aligned_health_bar, args))
 
     def draw_screen_overlays(self):
         if self.pending_overlays:
-            with self.text_canvas.world_clip(self.text_camera.screen_bounds):
+            with self.text_canvas.zoom_overlay_clip(self.text_camera.screen_bounds):
                 for draw, args in self.pending_overlays:
                     draw(*args)
             self.pending_overlays.clear()
@@ -109,8 +121,9 @@ class WorldCanvas:
     def terrain_details(self, name, x, y):
         self.canvas.terrain_details(name, *self.screen_point(x, y))
 
-    def sprite(self, name, x, foot_y):
-        return self.canvas.sprite(name, *self.screen_point(x, foot_y)) - self.screen_origin_y
+    def sprite(self, name, x, foot_y, *, occludes_slots=False):
+        return self.canvas.sprite(name, *self.screen_point(x, foot_y),
+                                  occludes_slots=occludes_slots) - self.screen_origin_y
 
     def defender_sprite(self, x, foot_y, frame, facing_right):
         return self.canvas.defender_sprite(

@@ -6,7 +6,6 @@ from textwrap import wrap
 from time import monotonic
 
 from . import endless
-from .artwork import SPRITE_SIZES
 from .boss_fx import draw_crack_wave, draw_orbit_egg
 from .boss_walk import frame_at
 from .defender_walk import frame_at as defender_frame_at
@@ -43,6 +42,8 @@ NIGHT_ALERT_FILL = '#241f3d'
 NIGHT_ALERT_EDGE = '#a995e8'
 PAD_HIT_RADIUS = 30
 DEVELOPER_PANEL_BOUNDS = (640, 84, 488, 560)
+DEVELOPER_CANCEL_BOUNDS = (WIDTH - 188, 98, 164, 38)
+DEVELOPER_SLIDE_DURATION = 0.24
 DEVELOPER_RESOURCE_STEPS = (1, 10, 100, 1000)
 TUTORIAL_TRANSITION_DELAY = 1.6
 BOSS_PHASE_ATTACKS = (
@@ -70,6 +71,7 @@ COURTYARD_STONES = tuple(
 
 class Interface:
     def __init__(self, canvas):
+        self.slot_numbers = []
         self.canvas = canvas
         self.combat_fx = CombatEffects(canvas)
         self.battle_camera = None
@@ -120,6 +122,7 @@ class Interface:
         self.quit_requested = False
         self.developer_open = False
         self.developer_placing_enemy = False
+        self.developer_slide = 0.0
         self.developer_enemy_kind = 0
         self.developer_resource_step = DEVELOPER_RESOURCE_STEPS[0]
         self.developer_buttons = ()
@@ -153,26 +156,39 @@ class Interface:
             for channel in channels
         )
 
-    def pixel_box(self, bounds, color, step):
+    def pixel_box(self, bounds, color, step, *, canvas=None):
         """Fill a rectangle with square notches at its corners."""
+        draw = self.canvas if canvas is None else canvas
         x, y, width, height = bounds
-        self.canvas.rect(x + step, y, width - 2 * step, height, color)
-        self.canvas.rect(x, y + step, width, height - 2 * step, color)
+        draw.rect(x + step, y, width - 2 * step, height, color)
+        draw.rect(x, y + step, width, height - 2 * step, color)
 
-    def pixel_frame(self, bounds, fill, edge=FRAME_EDGE, *, step=4, rim=2):
+    def pixel_frame(self, bounds, fill, edge=FRAME_EDGE, *, step=4, rim=2, canvas=None):
         """Draw a pixel frame with a lit top edge and a recessed bottom edge."""
+        draw = self.canvas if canvas is None else canvas
+        if isinstance(draw, WorldCanvas):
+            x, y, width, height = bounds
+            target = draw.canvas
+            pixel_bounds = (*draw.screen_point(x, y), width, height)
+        else:
+            target = draw
+            pixel_bounds = bounds
+        high = self.brighten_color(fill, 0.2)
+        if hasattr(target, 'draw_pixel_frame'):
+            target.draw_pixel_frame(pixel_bounds, fill, edge, FRAME_INK, high, step, rim)
+            return
         x, y, width, height = bounds
         inset = rim + 1
-        self.pixel_box(bounds, FRAME_INK, step)
-        self.pixel_box((x + 1, y + 1, width - 2, height - 2), edge, step)
+        self.pixel_box(bounds, FRAME_INK, step, canvas=draw)
+        self.pixel_box((x + 1, y + 1, width - 2, height - 2), edge, step, canvas=draw)
         self.pixel_box(
             (x + inset, y + inset, width - 2 * inset, height - 2 * inset),
-            fill, step,
+            fill, step, canvas=draw,
         )
         face_x = x + inset + step
         face_width = width - 2 * (inset + step)
-        self.canvas.rect(face_x, y + inset, face_width, 1, self.brighten_color(fill, 0.2))
-        self.canvas.rect(face_x, y + height - inset - 2, face_width, 2, FRAME_INK)
+        draw.rect(face_x, y + inset, face_width, 1, high)
+        draw.rect(face_x, y + height - inset - 1, face_width, 1, FRAME_INK)
 
     def refresh_focus_flash(self):
         target = (
@@ -394,7 +410,8 @@ class Interface:
         self.focused_button_index = (current + step) % len(self.buttons)
 
     def activate_focused_button(self):
-        if (self.drawn_phase != self.game.phase or self.focused_button_index is None
+        if (self.developer_open or self.drawn_phase != self.game.phase
+                or self.focused_button_index is None
                 or self.focused_button_index >= len(self.buttons)):
             return False
         if (self.game.phase == 'prepare'
@@ -447,7 +464,7 @@ class Interface:
             self.prepare_selection_active = False
 
     def build_defense(self, kind):
-        if self.tutorial_allows(TUTORIAL_BUILD):
+        if not self.developer_open and self.tutorial_allows(TUTORIAL_BUILD):
             self.game.selected_pad = self.prepare_focused_pad
             self.selected_defense_kind = kind
             self.prepare_selection_active = False
@@ -455,11 +472,11 @@ class Interface:
             self.game.build(kind)
 
     def repair_auditorium(self):
-        if self.tutorial_allows(TUTORIAL_REPAIR):
+        if not self.developer_open and self.tutorial_allows(TUTORIAL_REPAIR):
             self.game.repair()
 
     def upgrade_selected_tower(self):
-        if self.tutorial_allows(TUTORIAL_UPGRADE):
+        if not self.developer_open and self.tutorial_allows(TUTORIAL_UPGRADE):
             self.game.upgrade_tower()
 
     def reset_session_controls(self):
@@ -467,6 +484,7 @@ class Interface:
         self.fire_held = False
         self.developer_open = False
         self.developer_placing_enemy = False
+        self.developer_slide = 0.0
         self.focus_hold_elapsed.clear()
         self.focus_repeat_elapsed.clear()
         self.focus_paused = False
@@ -738,10 +756,7 @@ class Interface:
             return
         self.keys.add(key)
         if key == 'f3' and self.game.phase in ('combat', 'prepare', 'upgrade'):
-            self.developer_open = not self.developer_open
-            self.developer_placing_enemy = False
-            if self.developer_open:
-                self.release_pointer()
+            self.set_developer_open(not self.developer_open)
             return
         if self.tutorial_input_locked and key != 'escape':
             return
@@ -749,8 +764,8 @@ class Interface:
             if key == 'escape':
                 if self.developer_placing_enemy:
                     self.developer_placing_enemy = False
-                else:
-                    self.developer_open = False
+                elif self.developer_slide == 0:
+                    self.set_developer_open(False)
             elif key == 'i':
                 self.game.dev_toggle_invincible()
             elif key in ('+', '=', 'kp_plus'):
@@ -999,7 +1014,7 @@ class Interface:
 
     def endless_aim(self, x, y):
         game = self.game
-        if game.mode != 'endless' or game.phase != 'combat':
+        if game.mode != 'endless' or game.phase != 'combat' or self.developer_open:
             return None
         return self.endless_world_point(x, y, self.endless_camera())
 
@@ -1028,22 +1043,7 @@ class Interface:
                     break
             return
         if self.developer_open:
-            if inside(x, y, DEVELOPER_PANEL_BOUNDS):
-                for button in reversed(self.developer_buttons):
-                    if inside(x, y, button.bounds):
-                        button.action()
-                        break
-            else:
-                if (self.developer_placing_enemy
-                        and self.game.phase in ('combat', 'prepare') and inside(x, y, FIELD)):
-                    point = self.developer_world_point(x, y)
-                    if point is not None:
-                        placed = self.game.dev_place_enemy(self.developer_enemy_kind, *point)
-                        if placed:
-                            self.game.message('已放置敵人', 'Enemy placed')
-                        else:
-                            self.game.message('場上已有 Boss', 'A Boss is already active', error=True)
-                self.developer_open = self.developer_placing_enemy = False
+            self.click_developer(x, y)
             return
         for button_index in range(len(self.buttons) - 1, -1, -1):
             button = self.buttons[button_index]
@@ -1118,8 +1118,12 @@ class Interface:
         self.prepare_pad_flash_elapsed += frame_dt
         self.prepare_button_flash_elapsed += frame_dt
         self.base_damage_flash = max(0.0, self.base_damage_flash - dt)
+        if self.developer_open:
+            direction = 1 if self.developer_placing_enemy else -1
+            progress = self.developer_slide + direction * frame_dt / DEVELOPER_SLIDE_DURATION
+            self.developer_slide = max(0.0, min(1.0, progress))
         tutorial_locked = self.tutorial_input_locked
-        if not tutorial_locked:
+        if not tutorial_locked and not self.developer_open:
             self.update_focus_key_repeat(dt)
         if self.demolition_request is not None:
             return
@@ -1134,6 +1138,7 @@ class Interface:
         if self.game.phase not in ('combat', 'prepare', 'upgrade'):
             self.developer_open = False
             self.developer_placing_enemy = False
+            self.developer_slide = 0.0
         if self.game.phase != 'combat':
             self.release_pointer()
         elif self.fire_held:
@@ -1195,23 +1200,33 @@ class Interface:
             pad_outline = (self.focus_outline_color(self.prepare_pad_flash_elapsed)
                            if focused_pad else
                            '#54727c' if unlocked else '#765d39')
-            self.pixel_frame((x - 24, y - 24, 48, 48), pad_fill, pad_outline,
-                             step=7, rim=3 if focused_pad else 2)
+            lock_visible = tower is None and not unlocked and (
+                self.battle_camera is None or self.battle_camera.contains_box(x - 10, y - 3, 20, 22)
+            )
+            style = pad_fill, pad_outline, 3 if focused_pad else 2, lock_visible
+            target = draw.canvas if isinstance(draw, WorldCanvas) else draw
+            if hasattr(target, 'draw_cached_slot'):
+                center = draw.screen_point(x, y) if isinstance(draw, WorldCanvas) else (x, y)
+                target.draw_cached_slot(*center, style, self.paint_slot)
+            else:
+                self.paint_slot(draw, x, y, *style)
             if tower is None:
                 if unlocked:
                     self.draw_slot_number(x, y, str(index + 1), 17, MUTED)
                 else:
                     self.draw_slot_number(x, y - 13, str(index + 1), 12, GOLD)
-                    self.draw_pad_lock(x, y + 8)
             elif not focused_pad:
                 self.draw_tower(x, y, tower)
 
-    def draw_pad_lock(self, x, y):
-        draw = self.canvas
+    def paint_slot(self, draw, x, y, fill, edge, rim, lock_visible):
+        self.pixel_frame((x - 24, y - 24, 48, 48), fill, edge, step=7, rim=rim, canvas=draw)
+        if not lock_visible:
+            return
+        y += 8
         draw.rect(x - 4, y - 11, 8, 2, GOLD)
         draw.rect(x - 6, y - 9, 2, 7, GOLD)
         draw.rect(x + 4, y - 9, 2, 7, GOLD)
-        self.pixel_frame((x - 10, y - 4, 20, 15), '#b3813f', GOLD, step=2, rim=1)
+        self.pixel_frame((x - 10, y - 4, 20, 15), '#b3813f', GOLD, step=2, rim=1, canvas=draw)
         draw.rect(x - 1, y + 1, 3, 5, FRAME_INK)
 
     def draw_pad_unlock_tooltip(self):
@@ -1251,19 +1266,24 @@ class Interface:
 
     def draw_slot_number(self, x, y, value, size, color):
         camera = self.battle_camera
-        if camera is not None and camera.scale < 1:
-            game = self.game
-            pose_x, pose_y = posed_position(game.player_x, game.player_y, game.player_attack_pose)
-            sprite_width, sprite_height = SPRITE_SIZES['defender']
-            # Compare in world units, accounting for the readable minimum text size.
-            font_size = max(10, round(size * camera.scale))
+        if camera is not None:
+            zoomed = camera.scale < 1
+            font_size = max(12, round(size * camera.scale)) if zoomed else size
             half_width = (font_size * len(value) * 0.4 + 1) / camera.scale
             half_height = (font_size / 2 + 1) / camera.scale
-            if (abs(x - pose_x) < sprite_width / 2 + half_width
-                    and y + half_height > pose_y + 4 - sprite_height
-                    and y - half_height < pose_y + 10):
+            if not camera.contains_box(x - half_width, y - half_height, 2 * half_width, 2 * half_height):
                 return
-        self.text(x, y, value, size, color, 'center')
+            size = font_size
+        self.slot_numbers.append((x, y, value, size, color))
+
+    def draw_slot_numbers(self):
+        draw = self.canvas
+        for x, y, value, size, color in self.slot_numbers:
+            if isinstance(draw, WorldCanvas):
+                draw.slot_number(x, y, value, size, color)
+            else:
+                draw.text(x, y, value, size, color, 'center')
+        self.slot_numbers.clear()
 
     def draw_tower(self, x, y, tower):
         draw = self.canvas
@@ -1316,6 +1336,25 @@ class Interface:
                     draw.rect(spark_x - 2, spark_y, 5, 1, glint)
                     draw.rect(spark_x, spark_y - 2, 1, 5, glint)
             draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15)
+        if game.phase == 'prepare':
+            index = self.prepare_focused_pad
+            tower = game.towers[index]
+            if tower is not None:
+                x, y = self.visible_pads()[index]
+                defense = DEFENSES[tower.kind]
+                endless_mode = game.mode == 'endless'
+                reach = tower_reach(defense, tower.upgrade_level, endless_mode)
+                if endless_mode and defense.mode == 'dog':
+                    pickup_radius = steak_loot_range(tower.upgrade_level, reach)
+                    if pickup_radius > 0:
+                        draw.range_indicator(x, y, pickup_radius, BLUE)
+                if reach > 0:
+                    draw.range_indicator(x, y, reach, '#ffffff')
+                self.draw_tower(x, y, tower)
+        defender_visible = game.hurt_wait <= 0 or int(game.hurt_wait * 24) % 2 == 0
+        if defender_visible:
+            draw.circle(game.player_x, game.player_y, 15, '#224e68', outline=BLUE, width=2)
+        self.draw_slot_numbers()
         for enemy in game.enemies:
             kind = ENEMY_KINDS[enemy.kind]
             x, y, radius = enemy.x, enemy.y, kind.radius
@@ -1354,7 +1393,7 @@ class Interface:
                     if egg_y >= y:
                         draw_orbit_egg(draw, egg_x, egg_y, angle, dormant=dormant)
             else:
-                sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot)
+                sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot, occludes_slots=True)
             if enemy.knockback_effect > 0:
                 icon_x = (x - radius - 25 if x > game.base[0]
                           else x + radius + 3)
@@ -1394,21 +1433,6 @@ class Interface:
             self.bar(frog.x - 10, top - 5, 20, 4, frog.hp / frog.max_hp, GREEN, border=1)
         for projectile in game.projectiles:
             self.combat_fx.projectile(projectile)
-        if game.phase == 'prepare':
-            index = self.prepare_focused_pad
-            tower = game.towers[index]
-            if tower is not None:
-                x, y = self.visible_pads()[index]
-                defense = DEFENSES[tower.kind]
-                endless_mode = game.mode == 'endless'
-                reach = tower_reach(defense, tower.upgrade_level, endless_mode)
-                if endless_mode and defense.mode == 'dog':
-                    pickup_radius = steak_loot_range(tower.upgrade_level, reach)
-                    if pickup_radius > 0:
-                        draw.range_indicator(x, y, pickup_radius, BLUE)
-                if reach > 0:
-                    draw.range_indicator(x, y, reach, '#ffffff')
-                self.draw_tower(x, y, tower)
         x, y = game.player_x, game.player_y
         pose_x, pose_y = posed_position(x, y, game.player_attack_pose)
         sprite_top = pose_y - 77  # Defender sprite is 84 px tall with a 7 px foot offset.
@@ -1418,8 +1442,7 @@ class Interface:
         for egg_x, egg_y in eggs:
             if egg_y < y:
                 self.draw_player_egg(egg_x, egg_y)
-        if game.hurt_wait <= 0 or int(game.hurt_wait * 24) % 2 == 0:
-            draw.circle(x, y, 15, '#224e68', outline=BLUE, width=2)
+        if defender_visible:
             frame = defender_frame_at(game.player_walk_distance) if game.player_walking else None
             sprite_top = draw.defender_sprite(pose_x, pose_y + 7, frame, game.player_facing_right)
         for egg_x, egg_y in eggs:
@@ -1472,15 +1495,21 @@ class Interface:
     def draw_battlefield(self):
         draw, game = self.canvas, self.game
         self.battle_camera = None
+        self.slot_numbers.clear()
         if game.mode == 'endless':
             camera = self.endless_camera()
             self.battle_camera = camera
             if camera.scale < 1:
+                world_x, world_y, world_width, world_height = game.field
+                left, top, view_width, view_height = camera.bounds
                 world_size = game.field[2:]
                 view_size = camera.bounds[2:]
-                render_camera = Camera((0, 0, *view_size), camera.bounds)
+                # Render past the camera edge for the offset filter sample, within the map.
+                render_size = (min(view_width + 1, world_x + world_width - left),
+                               min(view_height + 1, world_y + world_height - top))
+                render_camera = Camera((0, 0, *render_size), (left, top, *render_size))
                 draw.rect(*FIELD, FRAME_INK)
-                render = draw.scaled_world_view(world_size, view_size, camera.screen_bounds)
+                render = draw.scaled_world_view(world_size, render_size, view_size, camera.screen_bounds)
             else:
                 render_camera = camera
                 render = draw.world_clip(FIELD)
@@ -1549,8 +1578,10 @@ class Interface:
         """Paint a beveled meter with one partially filled segment at its edge."""
         draw = self.canvas
         if isinstance(draw, WorldCanvas) and draw.text_camera is not None:
-            draw.queue_health_bar(x, y, width, height, fraction, palette[0],
-                                  palette=palette, segments=segments)
+            # World meters belong under actors, even when their text and HP bars are overlays.
+            draw.canvas.draw_aligned_health_bar(*draw.screen_point(x, y), width, height,
+                                                1.0, fraction, palette[0],
+                                                palette=palette, segments=segments)
             return
         self.pixel_frame((x, y, width, height), '#0f1d23', step=3)
         inner_x, inner_y = x + 5, y + 4
@@ -2343,6 +2374,14 @@ class Interface:
         game.message(f'資源：零件 {game.parts}、能量 {game.energy}',
                      f'Resources: {game.parts} parts, {game.energy} energy')
 
+    def set_developer_open(self, opened):
+        self.developer_open = opened
+        self.developer_placing_enemy = False
+        self.developer_slide = 0.0
+        self.developer_buttons = ()
+        self.buttons.clear()
+        self.release_pointer()
+
     def adjust_developer_resource(self, energy, direction):
         delta = self.developer_resource_step * direction
         self.adjust_developer_resources(0 if energy else delta, delta if energy else 0)
@@ -2357,18 +2396,75 @@ class Interface:
         ) % len(ENEMY_KINDS)
 
     def toggle_developer_placement(self):
-        self.developer_placing_enemy = not self.developer_placing_enemy
+        if self.game.phase in ('combat', 'prepare'):
+            self.developer_placing_enemy = not self.developer_placing_enemy
+
+    def developer_panel_bounds(self):
+        x, y, width, height = DEVELOPER_PANEL_BOUNDS
+        progress = self.developer_slide
+        eased = progress * progress * (3 - 2 * progress)
+        return round(x + (WIDTH - x) * eased), y, width, height
 
     def developer_world_point(self, x, y):
-        if inside(x, y, minimap_bounds(FIELD)):
+        if not inside(x, y, FIELD) or inside(x, y, self.developer_panel_bounds()):
             return None
         if self.game.mode != 'endless':
             return x, y
         return self.endless_world_point(x, y, self.endless_camera())
 
+    def click_developer(self, x, y):
+        if self.developer_placing_enemy:
+            if inside(x, y, DEVELOPER_CANCEL_BOUNDS):
+                self.toggle_developer_placement()
+                return
+            point = self.developer_world_point(x, y)
+            if point is not None:
+                if self.game.dev_place_enemy(self.developer_enemy_kind, *point):
+                    self.game.message('已放置敵人', 'Enemy placed')
+                else:
+                    self.game.message('場上已有 Boss', 'A Boss is already active', error=True)
+            return
+        if self.developer_slide > 0:
+            return
+        if not inside(x, y, DEVELOPER_PANEL_BOUNDS):
+            self.set_developer_open(False)
+            return
+        for button in reversed(self.developer_buttons):
+            if inside(x, y, button.bounds):
+                button.action()
+                break
+
+    def draw_developer_placement(self):
+        x, y, width, height = DEVELOPER_CANCEL_BOUNDS
+        dock = (x - 6, y - 6, width + 12, height + 40)
+        self.pixel_frame(dock, PANEL, PURPLE, step=4)
+        saved_focus = self.focused_button_index
+        self.focused_button_index = None
+        self.button(x, y, width, height, ('取消放置', 'Cancel placement'),
+                    self.toggle_developer_placement, PURPLE, True, size=13, hotkey='Esc')
+        self.focused_button_index = saved_focus
+        self.label(x + width / 2, y + height + 17, '點戰場連續放置',
+                   'Click to place repeatedly', 12, MUTED, 'center')
+
+        px, py = self.pointer
+        if not inside(px, py, (0, 0, WIDTH, HEIGHT)) or inside(px, py, dock):
+            return
+        kind = ENEMY_KINDS[self.developer_enemy_kind]
+        valid = self.developer_world_point(px, py) is not None
+        if self.developer_enemy_kind == BOSS_KIND:
+            valid = valid and not self.living_bosses()
+        accent = kind.color if valid else MUTED
+        icon_x = max(4, min(WIDTH - 44, px - 20))
+        icon_y = py - 52 if py >= 56 else py + 12
+        self.pixel_frame((icon_x, icon_y, 40, 40), FRAME_INK, accent, step=3, rim=1)
+        self.canvas.portrait(kind.artwork, icon_x + 4, icon_y + 4, 32)
+        if valid:
+            self.canvas.circle(px, py, 7, None, outline=FRAME_INK, width=3)
+            self.canvas.circle(px, py, 7, None, outline=accent)
+
     def draw_developer_panel(self):
         game = self.game
-        x, y, width, height = DEVELOPER_PANEL_BOUNDS
+        x, y, width, height = self.developer_panel_bounds()
         self.overlay(x, y, width, height)
         self.pixel_frame((x + 14, y + 12, 102, 24), FRAME_INSET, BLUE, step=3, rim=1)
         self.label(x + 65, y + 24, 'DEV  /  LIVE', 'DEV  /  LIVE', 11, BLUE, 'center')
@@ -2463,24 +2559,17 @@ class Interface:
                    11, MUTED)
         self.button(x + 108, y + 490, 38, 30, ('‹', '‹'),
                     lambda: self.cycle_developer_enemy(-1), PURPLE)
-        self.button(x + 152, y + 490, 112, 30,
-                    ('切換種類', 'Change type'),
-                    self.toggle_developer_placement, PURPLE,
-                    selected_outline=self.developer_placing_enemy)
+        self.label(x + 208, y + 505, '敵人種類', 'Enemy type', 13, MUTED, 'center')
         self.button(x + 270, y + 490, 38, 30, ('›', '›'),
                     lambda: self.cycle_developer_enemy(1), PURPLE)
-        self.button(x + width - 90, y + 463, 70, 42,
-                    ('取消' if self.developer_placing_enemy else '放置',
-                     'Cancel' if self.developer_placing_enemy else 'Place'),
-                    self.toggle_developer_placement, PURPLE,
-                    selected_outline=self.developer_placing_enemy)
+        can_place = game.phase in ('combat', 'prepare')
+        if can_place:
+            self.button(x + width - 90, y + 463, 70, 42, ('放置', 'Place'),
+                        self.toggle_developer_placement, PURPLE)
         self.label(x + 20, y + 537,
                    'I 無敵　+/- 資源　[ ] 波次　←→ 敵種　P 放置',
                    'I invincible　+/- resources　[ ] wave　←→ enemy　P place', 11, MUTED)
-        if self.developer_placing_enemy:
-            self.label(x + 20, y + 548, '點擊戰場放置並關閉控制台，Esc 取消',
-                       'Click field to place and close the console. Esc cancels.', 11, GOLD)
-        else:
+        if can_place:
             self.label(x + 20, y + 548, '選擇敵人並按「放置」，再點戰場',
                        'Select enemy, press Place, then click the field', 11, MUTED)
         self.developer_buttons = tuple(self.buttons)
@@ -2565,6 +2654,13 @@ class Interface:
         )
         if standalone_menu:
             self.battle_camera = None
+        elif self.developer_open:
+            pointer, focus = self.pointer, self.focused_button_index
+            self.pointer, self.focused_button_index = (-1, -1), None
+            try:
+                self.draw_gameplay()
+            finally:
+                self.pointer, self.focused_button_index = pointer, focus
         else:
             self.draw_gameplay()
         if dialog_over_field:
@@ -2601,7 +2697,11 @@ class Interface:
             self.draw_demolition_confirmation()
         if (self.developer_open and game.phase in ('combat', 'prepare', 'upgrade')
                 and not self.confirmation_open):
-            self.draw_developer_panel()
-        if (self.focused_button_index is not None
+            if self.developer_slide < 1:
+                self.draw_developer_panel()
+            if self.developer_placing_enemy:
+                self.draw_developer_placement()
+            self.buttons.clear()
+        if (not self.developer_open and self.focused_button_index is not None
                 and self.focused_button_index >= len(self.buttons)):
             self.focused_button_index = len(self.buttons) - 1 if self.buttons else None
