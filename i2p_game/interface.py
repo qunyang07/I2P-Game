@@ -1251,7 +1251,8 @@ class Interface:
     def draw_pad_unlock_tooltip(self):
         game = self.game
         if (game.phase not in ('combat', 'prepare') or self.confirmation_open
-                or self.developer_open or not inside(*self.pointer, FIELD)):
+                or self.developer_open or not inside(*self.pointer, FIELD)
+                or (game.mode == 'endless' and game.phase != 'prepare')):
             return
         camera = self.battle_camera
         pointer = self.endless_world_point(*self.pointer, camera) if camera else self.pointer
@@ -1962,7 +1963,7 @@ class Interface:
         self.label(576, 195, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 15, BLUE, 'center')
         self.pixel_frame((451, 207, 250, 142), FRAME_INSET)
         self.canvas.image('auditorium_title', 456, 212)
-        self.label(576, 369, '大禮堂防衛戰', 'Auditorium Defense', 42, TEXT, 'center')
+        self.label(576, 376, '大禮堂防衛戰', 'Auditorium Defense', 42, TEXT, 'center')
         if self.choosing_difficulty:
             self.label(576, 413, '普通五波，困難八波並迎戰兩次 Boss。',
                        'Normal: 5 waves. Hard: 8 waves and two boss fights.',
