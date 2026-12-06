@@ -116,8 +116,8 @@ class CombatEffects:
                                  shift(center, aim, 11, 7), light, width=2)
         self.sparks(point, progress, palette, 26, turn=0.35)
 
-    def bite(self, point, aim, progress):
-        dark, mid, light = GOLD
+    def bite(self, point, aim, progress, palette=GOLD):
+        dark, mid, light = palette
         spread = 5 + 11 * abs(0.5 - progress) * 2
         for side in (-1, 1):
             jaw = shift(point, aim, 5 * progress, side * spread)
@@ -126,7 +126,7 @@ class CombatEffects:
                 shift(jaw, aim, 9, -5 * side), shift(jaw, aim, 3, -side),
                 shift(jaw, aim, -1, -6 * side), shift(jaw, aim, -6, -side),
             ), light if progress < 0.58 else mid, outline=dark)
-        self.sparks(point, progress, GOLD, 24, count=5, turn=0.4)
+        self.sparks(point, progress, palette, 24, count=5, turn=0.4)
 
     def stomp(self, point, radius, progress):
         dark, mid, light = CORAL
@@ -233,6 +233,10 @@ class CombatEffects:
             self.enemy_slash(style, point, aim, progress)
         elif style == 'nailong':
             self.bite(point, aim, progress)
+        elif style == 'shark_bite':
+            self.bite(point, aim, progress, AQUA)
+        elif style == 'wave_hit':
+            self.sparks(point, progress, AQUA, 25, count=7, turn=0.4)
         elif style == 'boss':
             self.stomp(point, effect.radius, progress)
         elif style == 'stop_wave':

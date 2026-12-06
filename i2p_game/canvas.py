@@ -4,13 +4,16 @@ from pathlib import Path
 from contextlib import contextmanager, nullcontext
 from copy import copy
 from functools import lru_cache
+from io import BytesIO
 from itertools import groupby
 from math import isqrt
 import re
 from struct import pack
 from unicodedata import east_asian_width
 from zlib import compress, crc32
-from .artwork import ARTWORK_FILES, ASSET_DIR, SPRITE_SIZES
+from .artwork import (
+    ARTWORK_FILES, ASSET_DIR, SPRITE_CROP_ALPHA, SPRITE_SIZES, SPRITE_SOURCE_BOXES,
+)
 from .boss_club import club_position, rotate_pixels, snap_angle, split_club
 from . import defender_walk
 from .boss_walk import hip_row, leg_strips, motion
@@ -153,6 +156,15 @@ def _damage_outline(pygame, font, value, edge, color):
     return result
 
 
+def _effect_surface(pygame, source, size, angle, opacity):
+    image = pygame.transform.scale(source, size)
+    if angle:
+        image = pygame.transform.rotate(image, -angle)
+    if opacity < 255:
+        image.set_alpha(opacity)
+    return image
+
+
 class PygameCanvas:
     def __init__(self, pygame, screen):
         self.pg = pygame
@@ -163,7 +175,7 @@ class PygameCanvas:
             for name, path in ARTWORK_FILES.items()
         }
         self.source_art = {
-            name: self._trim_transparent(image)
+            name: self._visible_art(name, image)
             for name, image in source_art.items()
         }
         self.scale = RENDER_SCALE * self.display_scale()
@@ -204,10 +216,16 @@ class PygameCanvas:
         )
         print("Font test successful:", test_surface.get_size())
 
+    def _visible_art(self, name, image):
+        if name in SPRITE_SOURCE_BOXES:
+            left, top, right, bottom = SPRITE_SOURCE_BOXES[name]
+            return image.subsurface((left, top, right - left, bottom - top)).copy()
+        return self._trim_transparent(image, SPRITE_CROP_ALPHA.get(name, 1))
+
     @staticmethod
-    def _trim_transparent(image):
-        """Crop an image to its nontransparent pixels without modifying its source."""
-        bounds = image.get_bounding_rect(min_alpha=1)
+    def _trim_transparent(image, min_alpha=1):
+        """Crop to visible pixels without modifying the source image."""
+        bounds = image.get_bounding_rect(min_alpha=min_alpha)
         if bounds.width == 0 or bounds.height == 0:
             return image
         if bounds.size == image.get_size() and bounds.topleft == (0, 0):
@@ -527,6 +545,7 @@ class PygameCanvas:
         self.range_art = {}
         self.range_scratch = None
         self.art_content_heights = {}
+        self.flipped_sprite_art = {}
         self.boss_walk_art = {}
         self.defender_walk_art = {}
         self.boss_club_parts = None
@@ -561,6 +580,12 @@ class PygameCanvas:
 
     def image(self, name, x, y):
         self.screen.blit(self.art[name], (int(x * self.scale), int(y * self.scale)))
+
+    def effect_image(self, name, x, y, width, height, *, angle=0, opacity=1.0):
+        size = max(1, round(width * self.scale)), max(1, round(height * self.scale))
+        image = _effect_surface(self.pg, self.art[name], size, angle, round(opacity * 255))
+        center = round(x * self.scale), round(y * self.scale)
+        self.screen.blit(image, image.get_rect(center=center))
 
     def terrain_details(self, name, x, y):
         if name not in self.terrain_layers:
@@ -602,8 +627,12 @@ class PygameCanvas:
             (int(x * self.scale), int(y * self.scale)),
         )
 
-    def sprite(self, name, x, foot_y, *, slot_owner=None):
+    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False):
         art = self.art[name]
+        if facing_right:
+            if name not in self.flipped_sprite_art:
+                self.flipped_sprite_art[name] = self.pg.transform.flip(art, True, False)
+            art = self.flipped_sprite_art[name]
         width, height = art.get_size()
         top = foot_y - height / self.scale
         position = int((x - width / self.scale / 2) * self.scale), int(top * self.scale)
@@ -1064,20 +1093,25 @@ class TkCanvas:
         self._regular_fonts = {}
         self._number_glyphs = {}
         self._text_images = {}
+        self.effect_sources = {}
+        self.effect_frame_images = []
         # Tk's built-in photo reader needs the bundled PNG versions.
         paths = dict(ARTWORK_FILES)
         paths['auditorium_title'] = paths['auditorium_title'].with_name('auditorium_title.png')
         paths['wall'] = ASSET_DIR / 'images' / 'Wall_sprite.png'
         for name, path in paths.items():
-            self.art[name] = PhotoImage(master=canvas, file=str(path))
-        for name, size in SPRITE_SIZES.items():
-            art = self.art[name]
-            if (art.width(), art.height()) != size:
-                self.art[name] = self._resize_photo(art, *size)
+            art = PhotoImage(master=canvas, file=str(path))
+            size = SPRITE_SIZES[name]
+            if name in SPRITE_SOURCE_BOXES:
+                art = self._fit_cropped_photo(art, SPRITE_SOURCE_BOXES[name], size)
+            elif (art.width(), art.height()) != size:
+                art = self._resize_photo(art, *size)
+            self.art[name] = art
         self.portrait_cache = {}
         self.ghost_art = {}
         self.terrain_layers = {}
         self.terrain_mask = None
+        self.flipped_sprite_art = {}
         self.boss_walk_art = {}
         self.defender_walk_art = {}
         self.boss_bounds = None
@@ -1089,6 +1123,7 @@ class TkCanvas:
         self.canvas.delete('all')
         self._damage_images.clear()
         self.range_frame_images.clear()
+        self.effect_frame_images.clear()
         self.canvas.configure(background=color)
 
     def world_clip(self, bounds):
@@ -1113,6 +1148,39 @@ class TkCanvas:
     def image(self, name, x, y):
         self.canvas.create_image(x, y, image=self.art[name], anchor='nw')
 
+    def effect_image(self, name, x, y, width, height, *, angle=0, opacity=1.0):
+        size = max(4, round(width / 4) * 4), max(4, round(height / 4) * 4)
+        heading = (round(angle / 5) * 5) % 360
+        alpha = min(255, round(opacity * 16) * 16)
+        if alpha == 0:
+            return
+        image = self._effect_photo(name, size, heading, alpha)
+        self.effect_frame_images.append(image)
+        self.canvas.create_image(x, y, image=image)
+
+    @lru_cache(maxsize=128)
+    def _effect_photo(self, name, size, angle, opacity):
+        from tkinter import PhotoImage
+
+        try:
+            import pygame
+        except ImportError:
+            # Keep the texture visible if only Tk's native PNG reader is available.
+            source = self.art[name]
+            step = 2 if size[0] < source.width() * 0.65 else 1
+            horizontal = -step if 90 < angle < 270 else step
+            return source.subsample(horizontal, step)
+        if name not in self.effect_sources:
+            original = pygame.image.load(str(ARTWORK_FILES[name]))
+            cropped = PygameCanvas._trim_transparent(original, SPRITE_CROP_ALPHA.get(name, 1))
+            self.effect_sources[name] = pygame.transform.smoothscale(cropped, SPRITE_SIZES[name])
+        image = _effect_surface(pygame, self.effect_sources[name], size, angle, 255)
+        if opacity < 255:
+            image.fill((255, 255, 255, opacity), special_flags=pygame.BLEND_RGBA_MULT)
+        with BytesIO() as data:
+            pygame.image.save(image, data, 'effect.png')
+            return PhotoImage(master=self.canvas, data=data.getvalue(), format='png')
+
     def terrain_details(self, name, x, y):
         if name not in self.terrain_layers:
             source = self.art[name]
@@ -1136,6 +1204,19 @@ class TkCanvas:
                     start = self.terrain_mask.find(b'\xff', end, stop)
             self.terrain_layers[name] = art
         self.canvas.create_image(x, y, image=self.terrain_layers[name], anchor='nw')
+
+    def _fit_cropped_photo(self, source, box, size):
+        width, height = size
+        left, top, right, bottom = box
+        cropped = self._new_photo(right - left, bottom - top)
+        cropped.tk.call(str(cropped), 'copy', str(source), '-from', *box, '-to', 0, 0)
+        factor = max((cropped.width() + width - 1) // width,
+                     (cropped.height() + height - 1) // height)
+        scaled = cropped.subsample(factor)
+        frame = self._new_photo(width, height)
+        frame.tk.call(str(frame), 'copy', str(scaled), '-to',
+                      (width - scaled.width()) // 2, height - scaled.height())
+        return frame
 
     def _resize_photo(self, source, width, height):
         from tkinter import PhotoImage
@@ -1180,10 +1261,14 @@ class TkCanvas:
         from tkinter import PhotoImage
         return PhotoImage(master=self.canvas, width=width, height=height)
 
-    def sprite(self, name, x, foot_y, *, slot_owner=None):
+    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False):
         art = self.art[name]
+        if facing_right:
+            if name not in self.flipped_sprite_art:
+                self.flipped_sprite_art[name] = art.subsample(-1, 1)
+            art = self.flipped_sprite_art[name]
         top = foot_y - art.height()
-        self.image(name, x - art.width() / 2, top)
+        self.canvas.create_image(x - art.width() / 2, top, image=art, anchor='nw')
         return top
 
     def ghost_sprite(self, name, x, foot_y, zoom):

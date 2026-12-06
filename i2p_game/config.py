@@ -96,12 +96,22 @@ ENEMY_KINDS = (
               targets_player=True, xp_reward=25),
     EnemyKind(('tung tung tung sahur', 'tung tung tung sahur'), 'boss', 1250, 24, 24, 25, 31, RED, 1.15,
               boss=True, xp_reward=60),
+    EnemyKind(('Tralalero Tralala', 'Tralalero Tralala'), 'shark',
+              1350, 30, 25, 24, 33, '#76d6ef', 1.12, boss=True, xp_reward=75),
 )
 BOSS_KIND = 4
+SHARK_BOSS_KIND = 5
 BOSS_WAVE = 4
 BOSS_PHASE_COUNT = 3
 BOSS_PHASE_SPEED_MULTIPLIERS = (1.0, 1.2, 1.35)
 FIELD2_START_WAVE = 3
+
+
+def standard_boss_hp(kind, wave, difficulty, encounter):
+    hp = kind.hp + 120 * wave
+    if difficulty == 'hard':
+        return round(hp * (1.35 if encounter == 1 else 1.7))
+    return hp
 
 WAVES = (
     (0, 0, 1, 0, 1, 0, 0, 1),

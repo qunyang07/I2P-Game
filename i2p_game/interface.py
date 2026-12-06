@@ -11,13 +11,13 @@ from .boss_walk import frame_at
 from .defender_walk import frame_at as defender_frame_at
 from .combat_fx import CombatEffects, GROUND_EFFECTS, posed_position
 from .config import (
-    BASE_RADIUS, BG, BLUE, BORDER, BOSS_KIND, BOSS_PHASE_COUNT, BOSS_WAVE,
-    DEFENSES, DOG_EFFECT_DURATION, ENEMY_KINDS, FIELD, GOLD, GREEN, HEIGHT,
+    BASE_RADIUS, BG, BLUE, BORDER, BOSS_PHASE_COUNT, BOSS_WAVE,
+    DEFENSES, DOG_EFFECT_DURATION, ENEMY_KINDS, FIELD, GOLD, GREEN, HARD_WAVES, HEIGHT,
     MAX_BASE_HP, MUTED,
     PADS, PANEL, FIELD2_START_WAVE, PLAYER_MELEE_COOLDOWN,
     PLAYER_RANGED_RANGE,
-    PURPLE, RED, REPAIR_COST, REPAIR_HP, SIDE, TEXT, WIDTH,
-    UPGRADE_COSTS,
+    PURPLE, RED, REPAIR_COST, REPAIR_HP, SHARK_BOSS_KIND, SIDE, TEXT, WIDTH,
+    UPGRADE_COSTS, standard_boss_hp,
 )
 from .endless_upgrades import (
     steak_loot_range, tower_perk_text, tower_reach,
@@ -29,6 +29,8 @@ from .models import Button
 from .game import Game
 from .geometry import distance, inside
 from .resource_icons import draw_resource_icon
+from .shark_attacks import SHARK_ATTACK_NAMES, SharkDash
+from .shark_fx import draw_shark_attack
 
 FRAME_INK = '#09151c'
 FRAME_EDGE = '#587575'
@@ -1250,9 +1252,8 @@ class Interface:
 
     def draw_pad_unlock_tooltip(self):
         game = self.game
-        if (game.phase not in ('combat', 'prepare') or self.confirmation_open
-                or self.developer_open or not inside(*self.pointer, FIELD)
-                or (game.mode == 'endless' and game.phase != 'prepare')):
+        if (game.phase != 'prepare' or self.confirmation_open
+                or self.developer_open or not inside(*self.pointer, FIELD)):
             return
         camera = self.battle_camera
         pointer = self.endless_world_point(*self.pointer, camera) if camera else self.pointer
@@ -1344,6 +1345,12 @@ class Interface:
                 self.combat_fx.draw(effect)
         for wave in game.active_crack_waves():
             draw_crack_wave(draw, wave)
+        shark_attacks = [
+            attack for boss in self.living_bosses()
+            if (attack := game.shark_attack_for(boss)) is not None
+        ]
+        for attack in shark_attacks:
+            draw_shark_attack(draw, attack)
         for drop in game.drops:
             if camera is not None and not camera.contains(drop.x, drop.y, margin=48):
                 continue
@@ -1390,7 +1397,15 @@ class Interface:
             draw.circle(x, y, radius, '#63323c', outline=kind.color, width=2)
             pose_x, pose_y = posed_position(x, y, enemy.attack_pose)
             sprite_foot = pose_y + (BOSS_FOOT_OFFSET if kind.boss else ENEMY_FOOT_OFFSET)
-            if kind.boss:
+            if enemy.kind == SHARK_BOSS_KIND:
+                attack = game.shark_attack_for(enemy)
+                if isinstance(attack, SharkDash):
+                    sprite_foot -= 9 * sin(attack.progress * pi)
+                elif enemy.walking and enemy.attack_pose is None:
+                    sprite_foot -= 5 * abs(sin(enemy.walk_distance * 0.12))
+                sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot,
+                                         facing_right=enemy.facing_right)
+            elif kind.boss:
                 eggs = game.orbiting_eggs(enemy)
                 dormant = enemy.stunned > 0
                 for egg_x, egg_y, angle in eggs:
@@ -1441,10 +1456,12 @@ class Interface:
             elif camera is not None:
                 phase = game.boss_phase_for(enemy)
                 self.bar(pose_x - 23, sprite_top - 8, 46, 5,
-                         enemy.hp / enemy.max_hp, RED, border=1)
+                         enemy.hp / enemy.max_hp, kind.color, border=1)
                 for index in range(BOSS_PHASE_COUNT):
                     color = GOLD if index == phase else '#48605d' if index > phase else FRAME_INK
                     draw.rect(pose_x - 11 + index * 8, sprite_top - 14, 6, 3, color)
+        for attack in shark_attacks:
+            draw_shark_attack(draw, attack, foreground=True)
         for frog in game.lake_frogs:
             if camera is not None and not camera.contains(frog.x, frog.y, margin=46):
                 continue
@@ -1700,22 +1717,29 @@ class Interface:
                 distance(game.player_x, game.player_y, enemy.x, enemy.y),
             ))
             x = FIELD[0] + 164
-            encounter = encounter_en = f' ×{len(bosses)}'
+            if len(bosses) > 1:
+                encounter = f'　場上 {len(bosses)} 隻'
+                encounter_en = f' · {len(bosses)} active'
         elif game.difficulty == 'hard':
             encounter = f'  第 {game.boss_encounters} 場'
             encounter_en = f'  FIGHT {game.boss_encounters}'
         width = right - x
         boss_phase = game.boss_phase_for(boss)
-        attack_zh, attack_en = BOSS_PHASE_ATTACKS[boss_phase]
+        shark = boss.kind == SHARK_BOSS_KIND
+        attack_names = SHARK_ATTACK_NAMES if shark else BOSS_PHASE_ATTACKS
+        attack_zh, attack_en = attack_names[boss_phase]
+        kind = ENEMY_KINDS[boss.kind]
+        name_zh, name_en = kind.name if shark else ('Boss', 'BOSS')
         if camera is not None:
-            self.canvas.translucent_rect(x, FIELD[1], width, 12, FRAME_INK, 185)
+            self.canvas.translucent_rect(x, FIELD[1], width, 12, FRAME_INK, 226)
         self.label(x + width / 2, FIELD[1] + 5,
-                   f'Boss{encounter}  {boss_phase + 1}/{BOSS_PHASE_COUNT}  {attack_zh}',
-                   f'BOSS{encounter_en}  {boss_phase + 1}/{BOSS_PHASE_COUNT}  {attack_en}',
+                   f'{name_zh}{encounter}  {boss_phase + 1}/{BOSS_PHASE_COUNT}  {attack_zh}',
+                   f'{name_en}{encounter_en}  {boss_phase + 1}/{BOSS_PHASE_COUNT}  {attack_en}',
                    11, TEXT, 'center')
         for row in range(BOSS_PHASE_COUNT):
             bar_y = y + row * 11
-            self.canvas.rect(x, bar_y, width, height, FRAME_INK, outline='#75444a')
+            edge = '#365974' if shark else '#75444a'
+            self.canvas.rect(x, bar_y, width, height, FRAME_INK, outline=edge)
             phase = BOSS_PHASE_COUNT - 1 - row
             if phase < boss_phase:
                 fraction = 0.0
@@ -1723,7 +1747,7 @@ class Interface:
                 fraction = max(0.0, boss.hp / boss.max_hp)
             else:
                 fraction = 1.0
-            self.bar(x + 2, bar_y + 2, width - 4, height - 4, fraction, RED)
+            self.bar(x + 2, bar_y + 2, width - 4, height - 4, fraction, kind.color)
 
     def draw_side(self):
         draw, game = self.canvas, self.game
@@ -2047,14 +2071,20 @@ class Interface:
         if self.encyclopedia_category == 1:
             profiles = []
             for index, kind in enumerate(ENEMY_KINDS):
-                boss = index == BOSS_KIND
-                if boss:
-                    phase_hp = kind.hp + 120 * BOSS_WAVE
+                shark = index == SHARK_BOSS_KIND
+                if kind.boss:
+                    if shark:
+                        phase_hp = standard_boss_hp(kind, len(HARD_WAVES) - 1, 'hard', 2)
+                    else:
+                        phase_hp = standard_boss_hp(kind, BOSS_WAVE, 'normal', 1)
                     health = f'{phase_hp} × {BOSS_PHASE_COUNT} 階'
                     health_en = f'{phase_hp} × {BOSS_PHASE_COUNT} phases'
-                    target_zh, target_en = '朝基地前進', 'Advances toward the base'
+                    target_zh, target_en = '朝禮堂前進', 'Advances toward the auditorium'
                     special_zh = '三階段，左右交替重現；第2/3階段速度 ×1.2/×1.35'
                     special_en = 'Three phases; alternates sides; phases 2/3 speed ×1.2/×1.35'
+                    if shark:
+                        special_zh = '困難第 8 波；無限第 20 波起的每場 Boss 戰'
+                        special_en = 'Hard wave 8; Endless boss waves from wave 20'
                 else:
                     health = f'{kind.hp} HP'
                     health_en = f'{kind.hp} HP'
@@ -2081,11 +2111,25 @@ class Interface:
                 else:
                     damage_zh = f'玩家 {kind.player_damage} / 禮堂 {kind.base_damage}'
                     damage_en = f'Player {kind.player_damage} / base {kind.base_damage}'
-                phase_attacks = (
-                    ('二、三階招式', 'Phase 2–3 attacks',
-                     '二階避開繞身奶蛋，三階看地面預警並移到裂線之間',
-                     'Dodge orbiting eggs; then move into the gaps between fissures.'),
-                ) if boss else ()
+                phase_attacks = ()
+                if shark:
+                    phase_attacks = (
+                        ('二、三階招式', 'Phase 2–3 attacks',
+                         '破浪衝刺：橫向離開預警路線。潮汐爆破：避開依序爆發的水柱。',
+                         'Surf rush: sidestep the lane. Tidal eruptions: avoid the marked geysers.'),
+                    )
+                elif kind.boss:
+                    phase_attacks = (
+                        ('二、三階招式', 'Phase 2–3 attacks',
+                         '二階避開繞身奶蛋，三階看地面預警並移到裂線之間',
+                         'Dodge orbiting eggs; then move into the gaps between fissures.'),
+                    )
+                if shark:
+                    scaling = ('後兩階移速 ×1.2／×1.35；無限模式依波次提升',
+                               'Phases 2/3 move at ×1.2/×1.35 speed; stats scale in Endless')
+                else:
+                    scaling = ('速度每波 +8%；一般敵人生命每波 +6，Boss 每階 +120',
+                               '+8% speed per wave; +6 regular HP or +120 boss HP per phase per wave')
                 profiles.append((kind.name[0], kind.name[1], kind.artwork, (
                     ('生命值', 'Health', health, health_en),
                     ('移動速度', 'Move speed', f'{kind.speed} /秒', f'{kind.speed} /s'),
@@ -2096,9 +2140,7 @@ class Interface:
                     ('索敵模式', 'Targeting', target_zh, target_en),
                     ('特性', 'Special', special_zh, special_en),
                     *phase_attacks,
-                    ('波次成長', 'Wave scaling',
-                     '速度每波 +8%；一般敵人生命每波 +6，Boss 每階 +120',
-                     '+8% speed per wave; +6 regular HP or +120 boss HP per phase per wave'),
+                    ('波次成長', 'Wave scaling', *scaling),
                 )))
             return profiles
 
@@ -2182,7 +2224,12 @@ class Interface:
         tab_width = (984 - tab_gap * (len(profiles) - 1)) / len(profiles)
         for index, profile in enumerate(profiles):
             x = 84 + index * (tab_width + tab_gap)
-            self.button(x, 140, tab_width, 34, profile[:2],
+            tab_names = profile[:2]
+            if profile[2] == 'boss':
+                tab_names = ('Tung Tung', 'Tung Tung')
+            elif profile[2] == 'shark':
+                tab_names = ('Tralalero', 'Tralalero')
+            self.button(x, 140, tab_width, 34, tab_names,
                         lambda item=index: self.select_encyclopedia_profile(item),
                         BLUE if index == self.encyclopedia_index else BORDER,
                         index == self.encyclopedia_index, size=body_size,

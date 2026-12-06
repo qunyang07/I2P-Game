@@ -24,7 +24,7 @@ from .config import (
     PADS, PLAYER_MELEE_COOLDOWN,
     PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RANGED_INTERVAL,
     PLAYER_RANGED_RANGE, REPAIR_COST, REPAIR_HP, SPAWN_INTERVALS,
-    STARTING_PLAYER_HP, UPGRADES, WAVES,
+    SHARK_BOSS_KIND, STARTING_PLAYER_HP, UPGRADES, WAVES, standard_boss_hp,
 )
 from .endless_upgrades import (
     ENDLESS_UPGRADES, MIN_PLAYER_MELEE_COOLDOWN, PERK_LEVEL,
@@ -36,6 +36,11 @@ from .endless_upgrades import (
 )
 from .geometry import distance
 from .models import AttackEffect, AttackPose, DamageNumber, Drop, Enemy, LakeFrog, Projectile, Tower
+from .shark_attacks import (
+    DASH_COOLDOWN, DASH_HALF_WIDTH, DASH_RECOVERY, DASH_TRAVEL, DASH_TRIGGER, DASH_WARNING,
+    GEYSER_COOLDOWN, GEYSER_RADIUS, GEYSER_TRIGGER, GEYSER_VISUAL_TIME, SharkDash,
+    make_shark_dash, make_shark_geysers,
+)
 
 
 LAKE_FROG_SPEED = 205
@@ -181,7 +186,7 @@ class Game:
         self.damage_numbers.clear()
         self.attack_effects.clear()
         self.endless_boss_states.clear()
-        self.boss_encounters = 0
+        self.boss_encounters = int(self.difficulty == 'hard' and self.wave > BOSS_WAVE)
         self.boss_spawned = False
         self.boss_preparation = False
         self.boss_phase = 0
@@ -196,16 +201,17 @@ class Game:
         """Place a selected enemy at a chosen world position."""
         if not 0 <= kind_index < len(ENEMY_KINDS):
             return False
-        if kind_index == BOSS_KIND:
-            if any(enemy.kind == BOSS_KIND and enemy.hp > 0 for enemy in self.enemies):
+        kind = ENEMY_KINDS[kind_index]
+        if kind.boss:
+            if any(ENEMY_KINDS[enemy.kind].boss and enemy.hp > 0 for enemy in self.enemies):
                 return False
             if self.mode == 'endless':
-                self.spawn_endless_boss()
+                self.spawn_endless_boss(kind_index)
             else:
-                self.spawn_boss()
+                self.spawn_boss(kind_index)
             self.enemies[-1].x, self.enemies[-1].y = x, y
+            self.enemies[-1].facing_right = self.base[0] > x
             return True
-        kind = ENEMY_KINDS[kind_index]
         if self.mode == 'endless':
             hp = round(kind.hp * endless.enemy_hp_scale(self.wave)
                        * (endless.NIGHT_HP_MULTIPLIER if self.night_event else 1))
@@ -229,7 +235,8 @@ class Game:
         if self.phase != 'prepare':
             return
         self.clear_dog_effects()
-        self.reset_boss_attacks()
+        if self.mode != 'endless':
+            self.reset_boss_attacks()
         self.attack_effects = [
             effect for effect in self.attack_effects
             if effect.style in ('repair', 'upgrade', 'demolish')
@@ -557,8 +564,8 @@ class Game:
         kind = ENEMY_KINDS[kind_index]
         x, y = self.route_queue[self.spawned % len(self.route_queue)]
         if self.mode == 'endless':
-            if kind_index == BOSS_KIND:
-                self.spawn_endless_boss()
+            if kind.boss:
+                self.spawn_endless_boss(kind_index)
                 self.spawned += 1
                 return
             hp_scale = endless.NIGHT_HP_MULTIPLIER if self.night_event else 1
@@ -569,60 +576,68 @@ class Game:
         self.enemies.append(Enemy(kind_index, x, y, hp, hp, dash_wait=kind.dash_interval))
         self.spawned += 1
 
-    def spawn_boss(self):
-        kind = ENEMY_KINDS[BOSS_KIND]
+    def spawn_boss(self, kind_index=None):
+        if kind_index is None:
+            final_hard_wave = self.difficulty == 'hard' and self.wave == len(self.waves) - 1
+            kind_index = SHARK_BOSS_KIND if final_hard_wave else BOSS_KIND
+        kind = ENEMY_KINDS[kind_index]
         x, _ = BOSS_ENTRANCE
         top = self.field[1] + kind.radius
         bottom = self.field[1] + self.field[3] - kind.radius
         y = self.rng.uniform(top, bottom)
-        hp = kind.hp + 120 * self.wave
-        if self.difficulty == 'hard':
-            hp = round(hp * (1.35 if self.boss_encounters == 0 else 1.7))
+        hp = standard_boss_hp(kind, self.wave, self.difficulty, self.boss_encounters + 1)
         self.boss_phase = 0
         self.reset_boss_attacks()
         self.boss_preparation = False
-        self.enemies.append(Enemy(BOSS_KIND, x, y, hp, hp))
+        self.enemies.append(Enemy(kind_index, x, y, hp, hp, facing_right=self.base[0] > x))
         self.boss_spawned = True
         self.boss_encounters += 1
         for tower in self.towers:
             if tower:
                 tower.locked = False
         encounter = self.boss_encounters
-        if self.difficulty == 'hard':
+        if kind_index == SHARK_BOSS_KIND:
+            self.message(f'{kind.name[0]} 出現！', f'{kind.name[1]} has arrived!')
+        elif self.difficulty == 'hard':
             self.message(f'困難模式第 {encounter} 場 Boss 出現！',
                          f'Hard mode boss encounter {encounter} has arrived!')
         else:
             self.message('最終 Boss 出現！', 'The final boss has arrived!')
 
-    def new_endless_boss(self, state):
+    def new_endless_boss(self, state, kind_index):
         x, y = endless.BOSS_ENTRANCES[state.entrance_index]
-        hp = endless.boss_hp(self.wave, state.phase)
+        hp = round(endless.boss_hp(self.wave, state.phase)
+                   * ENEMY_KINDS[kind_index].hp / ENEMY_KINDS[BOSS_KIND].hp)
         if self.night_event:
             hp = round(hp * endless.NIGHT_HP_MULTIPLIER)
-        boss = Enemy(BOSS_KIND, x, y, hp, hp)
+        boss = Enemy(kind_index, x, y, hp, hp, facing_right=self.base[0] > x)
         self.endless_boss_states[id(boss)] = state
         return boss
 
-    def spawn_endless_boss(self):
+    def spawn_endless_boss(self, kind_index=BOSS_KIND):
         entrance = self.boss_encounters % len(endless.BOSS_ENTRANCES)
-        self.enemies.append(self.new_endless_boss(BossCombatState(entrance_index=entrance)))
+        state = BossCombatState(entrance_index=entrance)
+        self.enemies.append(self.new_endless_boss(state, kind_index))
         self.boss_encounters += 1
-        self.message('Boss 已從外圍進場！', 'A boss has entered from the edge!')
+        name_zh, name_en = ENEMY_KINDS[kind_index].name
+        self.message(f'{name_zh} 從外圍進場！', f'{name_en} has entered from the edge!')
 
     def advance_endless_boss_phases(self):
         for index, enemy in enumerate(self.enemies):
-            if enemy.kind != BOSS_KIND or enemy.hp > 0:
+            if not ENEMY_KINDS[enemy.kind].boss or enemy.hp > 0:
                 continue
             state = self.endless_boss_states.pop(id(enemy), None)
             if state is None or state.phase + 1 >= BOSS_PHASE_COUNT:
                 continue
             entrance = (state.entrance_index + 1) % len(endless.BOSS_ENTRANCES)
             phase = state.phase + 1
-            self.enemies[index] = self.new_endless_boss(BossCombatState(
-                phase=phase, entrance_index=entrance, crack_wait=CRACK_FIRST_DELAY + entrance * 0.35
-            ))
-            self.message(f'Boss 第 {phase + 1} 階段從另一側進場！',
-                         f'A phase {phase + 1} boss has returned from another edge!')
+            delay = CRACK_FIRST_DELAY + entrance * 0.35
+            state = BossCombatState(phase=phase, entrance_index=entrance, crack_wait=delay,
+                                    shark_wait=delay)
+            self.enemies[index] = self.new_endless_boss(state, enemy.kind)
+            name_zh, name_en = ENEMY_KINDS[enemy.kind].name
+            self.message(f'{name_zh} 第 {phase + 1} 階段從另一側進場！',
+                         f'{name_en} has returned from another edge for phase {phase + 1}!')
 
     def advance_boss_phase(self):
         """Respawn a defeated boss phase from alternating field edges."""
@@ -631,7 +646,7 @@ class Game:
             return
         locked_count = 0
         for index, enemy in enumerate(self.enemies):
-            if enemy.kind != BOSS_KIND or enemy.hp > 0:
+            if not ENEMY_KINDS[enemy.kind].boss or enemy.hp > 0:
                 continue
             self.reset_boss_attacks()
             if self.boss_phase + 1 >= BOSS_PHASE_COUNT:
@@ -653,14 +668,17 @@ class Game:
             self.boss_phase += 1
             entrance_index = 1 if self.boss_phase % 2 else 0
             x, _ = self.entrances[entrance_index]
-            kind = ENEMY_KINDS[BOSS_KIND]
+            kind = ENEMY_KINDS[enemy.kind]
             top = self.field[1] + kind.radius
             bottom = self.field[1] + self.field[3] - kind.radius
-            y = self.rng.uniform(top, bottom)
-            hp = kind.hp + 120 * self.wave
-            if self.difficulty == 'hard':
-                hp = round(hp * (1.35 if self.boss_encounters == 1 else 1.7))
-            self.enemies[index] = Enemy(BOSS_KIND, x, y, hp, hp)
+            if enemy.kind == SHARK_BOSS_KIND and self.boss_phase == 2:
+                x, y = self.base[0], top
+            else:
+                y = self.rng.uniform(top, bottom)
+            hp = enemy.max_hp
+            self.enemies[index] = Enemy(
+                enemy.kind, x, y, hp, hp, facing_right=self.base[0] > x
+            )
             phase_number = self.boss_phase + 1
             if self.difficulty == 'hard':
                 self.message(
@@ -692,6 +710,12 @@ class Game:
     def crack_wave_for(self, enemy):
         state = self.boss_state(enemy)
         return state.crack_wave if state is not None else None
+
+    def shark_attack_for(self, enemy):
+        if enemy.kind != SHARK_BOSS_KIND:
+            return None
+        state = self.boss_state(enemy)
+        return state.shark_attack if state is not None else None
 
     def active_crack_waves(self):
         states = (self.endless_boss_states.values() if self.mode == 'endless'
@@ -785,15 +809,81 @@ class Game:
                 wave.hit_walls.add(index)
                 self.damage_wall(index, self.scaled_enemy_damage(18), wave.origin)
 
+    def update_shark_attack(self, boss, state, phase, dt):
+        attack = state.shark_attack
+        state.shark_wait = max(0.0, state.shark_wait - dt)
+        origin, target = (boss.x, boss.y), (self.player_x, self.player_y)
+        if attack is None:
+            trigger = DASH_TRIGGER if phase == 1 else GEYSER_TRIGGER
+            if boss.stunned > 0 or state.shark_wait > 0 or distance(*origin, *target) > trigger:
+                return
+            if phase == 1:
+                state.shark_attack = make_shark_dash(
+                    origin, target, self.field, ENEMY_KINDS[boss.kind].radius
+                )
+                state.shark_wait = DASH_COOLDOWN
+            else:
+                state.shark_attack = make_shark_geysers(origin, target, self.field)
+                state.shark_wait = GEYSER_COOLDOWN
+            if target[0] != boss.x:
+                boss.facing_right = target[0] > boss.x
+            boss.attack_pose = None
+            boss.walking = False
+            return
+
+        dash = isinstance(attack, SharkDash)
+        charging = attack.age < DASH_WARNING if dash else attack.burst_age(0) < 0
+        if dash or charging:
+            expected_position = attack.point(attack.progress) if dash else attack.origin
+            if boss.stunned > 0 or distance(*origin, *expected_position) > 8:
+                state.shark_attack = None
+                state.shark_wait = CRACK_INTERRUPT_DELAY
+                return
+        if dash:
+            previous = attack.progress
+            attack.age += dt
+            if attack.progress > previous:
+                boss.x, boss.y = attack.point(attack.progress)
+                path = ((attack.point(previous), (boss.x, boss.y)),)
+                if not attack.hit_player and circle_touches_paths(*target, DASH_HALF_WIDTH + 12, path):
+                    attack.hit_player = self.hurt_player_with_boss_attack(25, origin, 'wave_hit')
+                for index, (x, y) in self.boss_attack_walls():
+                    if index not in attack.hit_walls and circle_touches_paths(x, y, DASH_HALF_WIDTH + 23, path):
+                        attack.hit_walls.add(index)
+                        self.damage_wall(index, self.scaled_enemy_damage(24), origin)
+            if attack.age >= DASH_WARNING + DASH_TRAVEL + DASH_RECOVERY:
+                state.shark_attack = None
+            return
+
+        previous_age = attack.age
+        attack.age += dt
+        for number, center in enumerate(attack.centers):
+            burst_age = attack.burst_age(number)
+            if burst_age < 0 or previous_age >= attack.burst_time(number):
+                continue
+            if distance(*center, *target) <= GEYSER_RADIUS + 12:
+                self.hurt_player_with_boss_attack(22, center, 'wave_hit')
+            for index, (x, y) in self.boss_attack_walls():
+                if distance(x, y, *center) <= GEYSER_RADIUS + 23:
+                    self.damage_wall(index, self.scaled_enemy_damage(19), center)
+        if attack.burst_age(len(attack.centers) - 1) >= GEYSER_VISUAL_TIME:
+            state.shark_attack = None
+
     def update_boss_attacks(self, dt):
         for boss in self.enemies:
-            if boss.kind != BOSS_KIND or boss.hp <= 0:
+            if not ENEMY_KINDS[boss.kind].boss or boss.hp <= 0:
+                continue
+            state = self.boss_state(boss)
+            if state is None:
                 continue
             phase = self.boss_phase_for(boss)
-            if phase == 1:
-                self.update_boss_orbit(boss, self.boss_state(boss), dt)
+            if boss.kind == SHARK_BOSS_KIND:
+                if phase > 0:
+                    self.update_shark_attack(boss, state, phase, dt)
+            elif phase == 1:
+                self.update_boss_orbit(boss, state, dt)
             elif phase == 2:
-                self.update_boss_crack(boss, self.boss_state(boss), dt)
+                self.update_boss_crack(boss, state, dt)
 
     def wall_on_route(self, enemy, kind, dx, dy, length):
         """Return the first wall intersecting an enemy's straight route to base."""
@@ -876,9 +966,14 @@ class Game:
         gap = max(1.0, hypot(dx, dy))
         inset = min(contact_radius, max(0.0, gap - 4))
         impact = (target[0] - dx / gap * inset, target[1] - dy / gap * inset)
-        if kind.boss:
+        if enemy.kind == SHARK_BOSS_KIND:
+            if dx:
+                enemy.facing_right = dx > 0
+            enemy.attack_pose = self.pose_toward(origin, target, 16, 8, 0.29)
+            self.add_attack_effect('shark_bite', origin, impact, duration=0.30)
+        elif kind.boss:
             enemy.attack_pose = self.pose_toward(origin, target, 15, 12, 0.32)
-            self.add_attack_effect('boss', origin, impact, radius=38 + 7 * self.boss_phase,
+            self.add_attack_effect('boss', origin, impact, radius=38 + 7 * self.boss_phase_for(enemy),
                                    duration=0.44)
         else:
             travel = 12 if kind.targets_player else 9
@@ -899,7 +994,7 @@ class Game:
     def move_enemy(self, enemy, dx, dy, length, travel):
         enemy.x += dx * travel / length
         enemy.y += dy * travel / length
-        if enemy.kind != BOSS_KIND or travel <= 0:
+        if not ENEMY_KINDS[enemy.kind].boss or travel <= 0:
             return
         enemy.walking = True
         if dx:
@@ -907,7 +1002,7 @@ class Game:
         previous_step = int(enemy.walk_distance / STEP_DISTANCE)
         enemy.walk_distance += travel
         step = int(enemy.walk_distance / STEP_DISTANCE)
-        if step != previous_step:
+        if enemy.kind == BOSS_KIND and step != previous_step:
             foot_x = enemy.x + (18 if step % 2 else 7) * (-1 if enemy.facing_right else 1)
             self.add_attack_effect('boss_step', (foot_x, enemy.y + 24),
                                    radius=14, duration=0.28)
@@ -932,7 +1027,7 @@ class Game:
                 enemy.stunned = max(0.0, enemy.stunned - dt)
                 continue
             wave = self.crack_wave_for(enemy) if kind.boss else None
-            if wave is not None and wave.warning_progress is not None:
+            if (wave is not None and wave.warning_progress is not None) or self.shark_attack_for(enemy):
                 continue
 
             if self.mode == 'endless':
@@ -1478,10 +1573,10 @@ class Game:
         if self.spawn_wait <= 0 and self.spawned < self.wave_total:
             if self.mode == 'endless':
                 kind = self.wave_queue[self.spawned]
-                if kind == BOSS_KIND:
+                if ENEMY_KINDS[kind].boss:
                     ready = self.wave + 1 >= endless.FIRST_MIXED_BOSS_WAVE or not self.enemies
                 else:
-                    ready = sum(enemy.kind != BOSS_KIND for enemy in self.enemies) < (
+                    ready = sum(not ENEMY_KINDS[enemy.kind].boss for enemy in self.enemies) < (
                         endless.concurrent_regular_limit(self.wave)
                     )
                 interval = endless.spawn_interval(self.wave)

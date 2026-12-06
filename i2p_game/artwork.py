@@ -18,9 +18,14 @@ ARTWORK_FILES = {
     "niulai": NEW_IMAGE_DIR / "Niulai.png",
     "nailong": NEW_IMAGE_DIR / "nailong.png",
     "boss": NEW_IMAGE_DIR / "TungtungtungSahur.png",
+    "shark": NEW_IMAGE_DIR / "Tralalero Tralala.png",
+    "shark_dash_wake": NEW_IMAGE_DIR / "shark-dash-wake.png",
+    "shark_tidal_geyser": NEW_IMAGE_DIR / "shark-tidal-geyser.png",
+    "shark_dash_warning": NEW_IMAGE_DIR / "shark-dash-warning.png",
+    "shark_geyser_warning": NEW_IMAGE_DIR / "shark-geyser-warning.png",
     "traffic_light": NEW_IMAGE_DIR / "Traffic_light.png",
     "wall": NEW_IMAGE_DIR / "Wall.jpg",
-    "lake": NEW_IMAGE_DIR / "Lake.png",
+    "lake": NEW_IMAGE_DIR / "cheng-kung-lake-blue.png",
     "dog": NEW_IMAGE_DIR / "dog.png",
     "bark": NEW_IMAGE_DIR / "bark.png",
     "exclamation_mark": NEW_IMAGE_DIR / "exclamation_mark.png",
@@ -40,6 +45,11 @@ SPRITE_SIZES = {
     "niulai": (56, 56),
     "nailong": (36, 48),
     "boss": (104, 140),
+    "shark": (125, 100),
+    "shark_dash_wake": (162, 45),
+    "shark_tidal_geyser": (100, 102),
+    "shark_dash_warning": (300, 31),
+    "shark_geyser_warning": (124, 120),
     "traffic_light": (24, 58),
     "wall": (68, 52),
     "lake": (64, 42),
@@ -48,4 +58,15 @@ SPRITE_SIZES = {
     "exclamation_mark": (22, 22),
     "egg_launcher": (52, 46),
     "egg": (19, 21),
+}
+
+# Align warnings to the visible edge of the decal, above the faint PNG fringe.
+SPRITE_CROP_ALPHA = {
+    "shark_dash_warning": 30,
+    "shark_geyser_warning": 30,
+}
+
+# Source boxes trim transparent margins consistently in both renderers.
+SPRITE_SOURCE_BOXES = {
+    "lake": (100, 74, 1461, 896),
 }

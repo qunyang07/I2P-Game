@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from math import atan2, ceil, cos, sin, tau
 
+from .shark_attacks import SharkDash, SharkGeysers
+
 
 ORBIT_RADIUS_X = 59.0
 ORBIT_RADIUS_Y = 47.0
@@ -33,6 +35,8 @@ class BossCombatState:
     orbit_wall_hits: dict[int, float] = field(default_factory=dict)
     crack_wave: 'BossCrackWave | None' = None
     crack_wait: float = CRACK_FIRST_DELAY
+    shark_attack: SharkDash | SharkGeysers | None = None
+    shark_wait: float = CRACK_FIRST_DELAY
 
 
 def orbit_positions(x, y, age):

@@ -18,10 +18,10 @@ Both commands launch the same game. English, Latin text, and numbers use the bun
 ## Game modes
 
 - **Standard · Normal** has five waves and a final Boss encounter. The battlefield background changes at wave 4.
-- **Standard · Hard** has eight waves and Boss encounters on waves 5 and 8. It adds two purchasable build sites and makes enemies more dangerous.
+- **Standard · Hard** has eight waves, with Tung Tung Tung Sahur on wave 5 and Tralalero Tralala on wave 8. It adds two purchasable build sites and makes enemies more dangerous.
 - **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1312 × 912 map. The minimap shows the defender and the auditorium, with red dots for live Bosses. There are 32 build sites, including 12 unlocked inner sites, 16 purchasable middle-ring sites, and 4 purchasable sites beyond the middle ring, one toward each map corner. The pixel-art scenery thins out from the center into open grass in both palettes.
 
-Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting on wave 15, Bosses can appear alongside regular enemies. Starting on wave 20, Boss waves can have two Bosses, rising to three from wave 40. Each Boss advances through its own three stages. The run ends when either the defender or the auditorium runs out of health, and the results screen shows how many waves you cleared.
+Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting on wave 15, Bosses can appear alongside regular enemies. Tralalero Tralala joins Tung Tung Tung Sahur on Boss waves from wave 20. These waves feature two Bosses, rising to three from wave 40. Each Boss advances through its own three stages. The run ends when either the defender or the auditorium runs out of health, and the results screen shows how many waves you cleared.
 
 After a daytime Endless wave, there is a 12% chance that the next wave will be a night event. A warning appears during preparation. During the event, the map switches to its night palette and enemies move 18% faster, have 25% more health, and drop more resources. A defeated Endless Boss drops 12 parts and 6 energy by day, or 16 parts and 8 energy at night.
 
@@ -49,7 +49,7 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 ## Combat and upgrades
 
 - The defender's starting ranged interval is **0.49 seconds**. Melee attacks hit enemies within a circle around the defender, and the defender and Boss have directional walk animations.
-- A Boss returns from another entry point after its first two health bars are depleted. Its second stage uses orbiting eggs. In the third stage, it raises and swings its club before sending fissures across the ground.
+- A Boss returns from another entry point after its first two health bars are depleted. Tung Tung Tung Sahur uses orbiting eggs in stage two and swings its club to send fissures across the ground in stage three. Tralalero Tralala marks a lane before charging in stage two. In stage three, it marks up to three spots near the defender where geysers erupt in sequence.
 - Parts and energy fly toward the defender when nearby. Uncollected drops flash after 16 seconds on the ground and disappear after 20 seconds. Dismantling a defense refunds half of its build and upgrade costs, rounded down for each resource.
 - Each level-up offers three random choices. Standard upgrades cover damage, health, movement speed, melee reach, ranged fire rate, and loot pickup range. Endless also offers multishot, larger bolts, shorter melee cooldown, and orbiting eggs that damage enemies and intercept hostile projectiles.
 - Standard defenses reach Lv.3. Endless defenses have no level cap. At Lv.4, the egg launcher gains multishot, construction walls draw in nearby enemies, Steak collects nearby drops, and Cheng Kung Lake summons short-lived NaiFrogs that seek enemies and deal splash damage. The built-in upgrade panel shows each effect and its cost.

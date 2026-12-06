@@ -2,7 +2,7 @@
 
 from math import cos, isqrt, pi, sin, tau
 
-from .config import BASE, BOSS_KIND
+from .config import BASE, BOSS_KIND, SHARK_BOSS_KIND
 
 
 WORLD_WIDTH, WORLD_HEIGHT = 1312, 912
@@ -13,6 +13,7 @@ CORNER_PAD_INSET = 120
 CORNER_PAD_DISTANCE_RATIO = 0.67
 BOSS_INTERVAL = 5
 FIRST_MIXED_BOSS_WAVE = 15
+FIRST_SHARK_BOSS_WAVE = 20
 NIGHT_CHANCE = 0.12
 NIGHT_SPEED_MULTIPLIER = 1.18
 NIGHT_HP_MULTIPLIER = 1.25
@@ -72,7 +73,8 @@ def make_wave(index, rng):
         return regulars + [BOSS_KIND]
     for index in range(bosses):
         position = (index + 1) * size // (bosses + 1) + index
-        regulars.insert(position, BOSS_KIND)
+        kind = SHARK_BOSS_KIND if number >= FIRST_SHARK_BOSS_WAVE and index % 2 == 0 else BOSS_KIND
+        regulars.insert(position, kind)
     return regulars
 
 
