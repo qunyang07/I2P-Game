@@ -110,6 +110,10 @@ def run_pygame(pygame, *, chinese=True):
     pygame.font.init()
     try:
         initial_size = initial_window_size(pygame)
+        # Info() describes the window after set_mode; retain the desktop limits
+        # so shrinking the window does not prevent enlarging it again.
+        desktop_info = pygame.display.Info()
+        desktop_size = (desktop_info.current_w, desktop_info.current_h)
         screen = pygame.display.set_mode(initial_size, pygame.RESIZABLE)
         pygame.display.set_caption('大禮堂防衛戰' if chinese else 'Auditorium Defense')
         canvas = PygameCanvas(pygame, screen)
@@ -137,15 +141,11 @@ def run_pygame(pygame, *, chinese=True):
                                   getattr(pygame, 'WINDOWRESIZED', -1)):
                     requested_width = getattr(event, 'w', getattr(event, 'x', WIDTH))
                     requested_height = getattr(event, 'h', getattr(event, 'y', HEIGHT))
-                    display_info = pygame.display.Info()
-                    screen = pygame.display.set_mode(
-                        bounded_window_size(
-                            requested_width, requested_height,
-                            getattr(display_info, 'current_w', None),
-                            getattr(display_info, 'current_h', None),
-                        ),
-                        pygame.RESIZABLE,
+                    target_size = bounded_window_size(
+                        requested_width, requested_height, *desktop_size,
                     )
+                    if screen.get_size() != target_size:
+                        screen = pygame.display.set_mode(target_size, pygame.RESIZABLE)
                     interface.canvas.set_display(screen)
                 if event.type == pygame.KEYDOWN:
                     key = SCANCODE_SHORTCUT_KEYS.get(
@@ -263,6 +263,11 @@ def main(*, chinese=True):
     except ModuleNotFoundError as error:
         if error.name != 'pygame':
             raise
-        run_tkinter(chinese=chinese)
+        # TkCanvas also needs pygame for its fonts and image transforms.
+        raise SystemExit(
+            '缺少 Pygame，請先執行：python -m pip install pygame'
+            if chinese else
+            'Pygame is required. Install it with: python -m pip install pygame'
+        ) from None
     else:
         run_pygame(pygame, chinese=chinese)

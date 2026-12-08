@@ -37,6 +37,7 @@ FRAME_EDGE = '#587575'
 FRAME_INSET = '#233941'
 DEFENDER_METER = ('#4dadd1', '#b4efff', '#286788')
 AUDITORIUM_METER = ('#76b971', '#cdf2af', '#3b714c')
+CRITICAL_METER = ('#df6868', '#ffd0ac', '#873e50')
 EXPERIENCE_METER = ('#d69853', '#ffdf99', '#8d573a')
 BASE_DAMAGE_FLASH_DURATION = 0.72
 NIGHT_ALERT_DURATION = 5.5
@@ -1677,7 +1678,7 @@ class Interface:
         for x in (317, 528):
             draw.rect(x, 30, 2, 48, FRAME_INK)
             draw.rect(x + 2, 33, 1, 42, FRAME_EDGE)
-        self.label(37, 42, '大禮堂防衛戰', 'AUDITORIUM DEFENSE', 22)
+        self.label(37, 42, '大禮堂防衛戰', 'AUDITORIUM DEFENSE', 22, english_size=16)
         self.label(38, 68, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 12, MUTED)
         if game.mode == 'endless':
             self.label(278, 53, f'第 {game.wave + 1} 波', f'WAVE {game.wave + 1}',
@@ -1688,11 +1689,13 @@ class Interface:
         self.label(338, 39, '守衛生命', 'DEFENDER HP', 14, BLUE)
         self.text(510, 39, f'{game.player_hp} / {game.max_player_hp}', 15, TEXT, 'e')
         self.pixel_meter(338, 55, 172, 17, game.player_hp / game.max_player_hp,
-                         DEFENDER_METER, segments=9)
+                         CRITICAL_METER if game.player_hp <= game.max_player_hp * 0.25
+                         else DEFENDER_METER, segments=9)
         self.label(548, 39, '禮堂耐久', 'AUDITORIUM HP', 14, GREEN)
         self.text(742, 39, f'{game.base_hp} / {MAX_BASE_HP}', 15, TEXT, 'e')
         self.pixel_meter(548, 55, 194, 17, game.base_hp / MAX_BASE_HP,
-                         AUDITORIUM_METER, segments=10)
+                         CRITICAL_METER if game.base_hp <= MAX_BASE_HP * 0.25
+                         else AUDITORIUM_METER, segments=10)
         fps = str(self.fps) if self.fps is not None else '—'
         self.text(777, 54, f'{fps} FPS', 12, MUTED, 'center')
         self.draw_resource_counter(813, ('零件', 'PARTS'), game.parts, energy=False)
@@ -1983,6 +1986,12 @@ class Interface:
         self.pixel_frame((x, y, width, height), PANEL, step=8, rim=4)
 
     def draw_title(self):
+        # Subtle pixel scenery leaves the menu labels easy to read.
+        for row in range(0, HEIGHT, 32):
+            for column in range(0, WIDTH, 32):
+                if (row // 32 + column // 32) % 2 == 0:
+                    self.canvas.rect(column, row, 32, 32, '#101e2b')
+        self.pixel_box((302, 165, 548, 377), '#294555', 10)
         self.overlay(308, 171, 536, 365)
         self.label(576, 195, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 15, BLUE, 'center')
         self.pixel_frame((451, 207, 250, 142), FRAME_INSET)
@@ -2009,6 +2018,8 @@ class Interface:
         self.button(672, 494, 154, 32, ('圖鑑', 'Encyclopedia'),
                     self.open_encyclopedia, BLUE, size=13)
         self.poweroff_button(796, 178, 36, 36)
+        self.label(576, 572, 'WASD 移動  ·  Space 近戰  ·  Esc 暫停',
+                   'WASD Move  ·  Space Melee  ·  Esc Pause', 15, MUTED, 'center')
 
     def draw_help(self):
         self.overlay(176, 119, 800, 492)
@@ -2759,8 +2770,11 @@ class Interface:
         elif game.phase == 'upgrade':
             self.draw_upgrade()
         elif game.phase == 'pause':
+            self.canvas.translucent_rect(0, 0, WIDTH, HEIGHT, BG, 150)
             self.overlay(266, 234, 620, 250)
             self.label(576, 280, '已暫停', 'Paused', 34, TEXT, 'center')
+            self.label(576, 328, '喘口氣，準備好再繼續守護大禮堂。',
+                       'Take a breath. The auditorium can wait.', 16, MUTED, 'center')
             self.button(280, 380, 140, 44, ('繼續', 'Resume'), self.resume, BLUE, True)
             restart_title = (('重新開始教學', 'Restart tutorial') if game.tutorial_active
                              else ('重新開始', 'Reset'))
@@ -2768,6 +2782,8 @@ class Interface:
             self.button(586, 380, 140, 44, ('圖鑑', 'Encyclopedia'),
                         self.open_encyclopedia, GREEN)
             self.button(739, 380, 140, 44, ('主畫面', 'Main screen'), self.title)
+            self.label(576, 454, 'Esc 繼續  ·  Tab 選擇  ·  Enter 確認',
+                       'Esc Resume  ·  Tab Select  ·  Enter Confirm', 13, MUTED, 'center')
         elif game.phase in ('win', 'loss'):
             self.draw_result(game.phase == 'win')
         if self.exit_confirmation:
