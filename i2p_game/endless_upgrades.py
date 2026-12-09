@@ -122,9 +122,10 @@ def projectile_volley(vx, vy, count):
         return ((vx, vy),)
     separation = radians(min(8, 48 / (count - 1)))
     offsets = ((index - (count - 1) / 2) * separation for index in range(count))
+    rotations = ((cos(angle), sin(angle)) for angle in offsets)
     return tuple(
-        (vx * cos(angle) - vy * sin(angle), vx * sin(angle) + vy * cos(angle))
-        for angle in offsets
+        (vx * c - vy * s, vx * s + vy * c)
+        for c, s in rotations
     )
 
 
