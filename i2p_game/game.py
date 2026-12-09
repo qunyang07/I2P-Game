@@ -1122,10 +1122,12 @@ class Game:
         nearest = None
         nearest_gap = float('inf')
         for enemy in self.enemies:
+            if enemy.hp <= 0:
+                continue
             gap = distance(x, y, enemy.x, enemy.y)
             enemy_radius = ENEMY_KINDS[enemy.kind].radius if include_enemy_radius else 0
             target_reach = reach + enemy_radius
-            if enemy.hp > 0 and gap <= target_reach and gap < nearest_gap:
+            if gap <= target_reach and gap < nearest_gap:
                 nearest_gap, nearest = gap, enemy
         return nearest
 
