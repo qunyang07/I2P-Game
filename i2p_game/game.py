@@ -88,6 +88,7 @@ class Game:
         self.player_hp = self.max_player_hp = STARTING_PLAYER_HP
         self.base_hp = MAX_BASE_HP
         self.dev_invincible = False
+        self.used_developer_tools = False
         self.player_speed, self.damage = 240, 24
         self.player_melee_range = PLAYER_MELEE_RANGE
         self.player_melee_cooldown = PLAYER_MELEE_COOLDOWN
@@ -174,6 +175,7 @@ class Game:
 
     def dev_set_wave(self, wave):
         """Restart the selected wave for developer testing."""
+        self.used_developer_tools = True
         if self.mode == 'endless':
             self.wave = max(0, int(wave))
         else:
@@ -215,6 +217,7 @@ class Game:
                 self.spawn_boss(kind_index)
             self.enemies[-1].x, self.enemies[-1].y = x, y
             self.enemies[-1].facing_right = self.base[0] > x
+            self.used_developer_tools = True
             return True
         if self.mode == 'endless':
             hp = round(kind.hp * endless.enemy_hp_scale(self.wave)
@@ -225,9 +228,11 @@ class Game:
                 hp = round(hp * 1.35)
         enemy = Enemy(kind_index, x, y, hp, hp, dash_wait=kind.dash_interval)
         self.enemies.append(enemy)
+        self.used_developer_tools = True
         return True
 
     def dev_toggle_invincible(self):
+        self.used_developer_tools = True
         self.dev_invincible = not self.dev_invincible
         if self.dev_invincible:
             self.player_hp = self.max_player_hp

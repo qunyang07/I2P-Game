@@ -25,6 +25,12 @@ Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting
 
 After a daytime Endless wave, there is a 12% chance that the next wave will be a night event. A warning appears during preparation. During the event, the map switches to its night palette and enemies move 18% faster, have 25% more health, and drop more resources. A defeated Endless Boss drops 12 parts and 6 energy by day, or 16 parts and 8 energy at night.
 
+## Endless leaderboard
+
+Open the leaderboard from the main menu or an Endless results screen. Choose **Record score** after a run to enter a nickname and save the result. The top 10 are ranked by waves cleared, then remaining auditorium HP. Exact ties keep the earlier entry first.
+
+Scores are stored locally in your home directory under `.i2p_game/leaderboard.sqlite3`. Runs that use developer tools to change waves, resources, enemies, or invincibility count as practice runs.
+
 ## Controls
 
 | Action | Input |

@@ -124,6 +124,8 @@ def run_pygame(pygame, *, chinese=True):
             pygame.K_RIGHT: 'right', pygame.K_DOWN: 'down',
         }
         windows_keys = set()
+        pygame.key.stop_text_input()
+        text_input_rect = None
         window_focused = True
         pointer_visible = True
         previous = perf_counter()
@@ -161,6 +163,10 @@ def run_pygame(pygame, *, chinese=True):
                     )
                     key = pygame_arrow_keys.get(event.key, key)
                     interface.key_up(key)
+                elif event.type == pygame.TEXTINPUT:
+                    interface.score_text_input(event.text)
+                elif event.type == pygame.TEXTEDITING:
+                    interface.score_text_editing(event.text)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     scale = interface.canvas.display_scale()
                     interface.click(event.pos[0] / scale, event.pos[1] / scale)
@@ -179,11 +185,23 @@ def run_pygame(pygame, *, chinese=True):
                     interface.focus_gained()
             if interface.quit_requested:
                 return
+            text_bounds = interface.score_input_bounds
+            if window_focused and text_bounds is not None:
+                scale = interface.canvas.display_scale()
+                rect = tuple(round(value * scale) for value in text_bounds)
+                if text_input_rect != rect:
+                    if text_input_rect is None:
+                        pygame.key.start_text_input()
+                    pygame.key.set_text_input_rect(pygame.Rect(rect))
+                    text_input_rect = rect
+            elif text_input_rect is not None:
+                pygame.key.stop_text_input()
+                text_input_rect = None
+
             pressed = pygame.key.get_pressed()
-            current_windows_keys = (
-                windows_pressed_physical_keys() if window_focused else set()
-            )
-            if window_focused:
+            read_physical_keys = window_focused and text_bounds is None
+            current_windows_keys = windows_pressed_physical_keys() if read_physical_keys else set()
+            if read_physical_keys:
                 current_windows_keys.update(
                     name for keycode, name in pygame_arrow_keys.items()
                     if pressed[keycode]
@@ -230,7 +248,13 @@ def run_tkinter(*, chinese=True):
     canvas = TkCanvas(widget, font.families(root))
     canvas.chinese = chinese
     interface = Interface(canvas)
-    root.bind('<KeyPress>', lambda event: interface.key_down(normalize_key(event.keysym)))
+    def key_press(event):
+        if interface.score_input_bounds is not None and event.char.isprintable():
+            interface.score_text_input(event.char)
+        else:
+            interface.key_down(normalize_key(event.keysym))
+
+    root.bind('<KeyPress>', key_press)
     root.bind('<KeyRelease>', lambda event: interface.key_up(normalize_key(event.keysym)))
     root.bind('<FocusOut>', lambda event: interface.focus_lost())
     root.bind('<FocusIn>', lambda event: interface.focus_gained())
