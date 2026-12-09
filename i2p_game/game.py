@@ -180,6 +180,10 @@ class Game:
             self.wave = max(0, min(len(self.waves) - 1, int(wave)))
         self.queue_wave()
         self.enemies.clear()
+        for tower in self.towers:
+            if tower is not None and DEFENSES[tower.kind].mode == 'stun':
+                tower.stun_targets.clear()
+                tower.effect = 0.0
         self.projectiles.clear()
         self.drops.clear()
         self.lake_frogs.clear()
