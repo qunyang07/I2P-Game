@@ -1,0 +1,82 @@
+"""Headless regression checks for pause-menu navigation and local score storage."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from i2p_game.interface import Interface
+from i2p_game.leaderboard import (
+    LEADERBOARD_LIMIT, SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable,
+)
+
+
+class PauseNavigationTests(unittest.TestCase):
+    def test_missing_focus_selects_edge_before_wrapping(self):
+        for current in (None, -1, 4):
+            for direction, expected in (('right', 0), ('down', 0),
+                                        ('left', 3), ('up', 3)):
+                with self.subTest(current=current, direction=direction):
+                    ui = SimpleNamespace(game=SimpleNamespace(phase='pause'),
+                                         drawn_phase='pause',
+                                         buttons=[None] * 4,
+                                         focused_button_index=current)
+                    Interface.move_dialog_focus(ui, direction)
+                    self.assertEqual(ui.focused_button_index, expected)
+
+    def test_valid_focus_wraps(self):
+        ui = SimpleNamespace(game=SimpleNamespace(phase='pause'),
+                             drawn_phase='pause', buttons=[None] * 4,
+                             focused_button_index=3)
+        Interface.move_dialog_focus(ui, 'right')
+        self.assertEqual(ui.focused_button_index, 0)
+        Interface.move_dialog_focus(ui, 'left')
+        self.assertEqual(ui.focused_button_index, 3)
+
+
+class LeaderboardTests(unittest.TestCase):
+    def test_scores_persist_and_sort_by_waves_hp_and_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'nested' / 'scores.sqlite3'
+            board = Leaderboard(path)
+            first = board.add('First', 7, 100)
+            second = board.add('Second', 7, 100)
+            higher_hp = board.add('Higher HP', 7, 200)
+            higher_wave = board.add('Higher wave', 8, 0)
+            scores = Leaderboard(path).top()
+            self.assertEqual([score.id for score in scores],
+                             [higher_wave, higher_hp, first, second])
+
+    def test_name_cleanup_and_top_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            board = Leaderboard(Path(directory) / 'scores.sqlite3')
+            blank = board.add(' \t\n ', 100, 0)
+            long_name = board.add('x' * (SCORE_NAME_LIMIT + 5), 99, 0)
+            for wave in range(LEADERBOARD_LIMIT + 2):
+                board.add('Other', wave, 0)
+            scores = board.top()
+            self.assertEqual(len(scores), LEADERBOARD_LIMIT)
+            self.assertEqual((scores[0].id, scores[0].name), (blank, 'Player'))
+            self.assertEqual((scores[1].id, scores[1].name),
+                             (long_name, 'x' * SCORE_NAME_LIMIT))
+
+    def test_unavailable_home_does_not_prevent_construction(self):
+        with patch.object(Path, 'home', side_effect=RuntimeError('no home')):
+            board = Leaderboard()
+            with self.assertRaises(LeaderboardUnavailable):
+                board.top()
+            with self.assertRaises(LeaderboardUnavailable):
+                board.add('Player', 1, 0)
+
+    def test_unavailable_database_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'not-a-directory'
+            path.write_text('file', encoding='utf-8')
+            board = Leaderboard(path / 'scores.sqlite3')
+            with self.assertRaises(LeaderboardUnavailable):
+                board.top()
+
+
+if __name__ == '__main__':
+    unittest.main()
