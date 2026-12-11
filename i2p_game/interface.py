@@ -425,8 +425,9 @@ class Interface:
             return
         step = -1 if direction in ('left', 'up') else 1
         current = self.focused_button_index
-        if current is None or current >= len(self.buttons):
-            current = 0 if step > 0 else len(self.buttons) - 1
+        if current is None or not 0 <= current < len(self.buttons):
+            self.focused_button_index = 0 if step > 0 else len(self.buttons) - 1
+            return
         self.focused_button_index = (current + step) % len(self.buttons)
 
     def activate_focused_button(self):
