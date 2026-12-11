@@ -149,7 +149,7 @@ def run_pygame(pygame, *, chinese=True):
                     if screen.get_size() != target_size:
                         screen = pygame.display.set_mode(target_size, pygame.RESIZABLE)
                     interface.canvas.set_display(screen)
-                if event.type == pygame.KEYDOWN:
+                if event.type == pygame.KEYDOWN and window_focused:
                     key = SCANCODE_SHORTCUT_KEYS.get(
                         getattr(event, 'scancode', None),
                         normalize_key(pygame.key.name(event.key)),
@@ -163,14 +163,15 @@ def run_pygame(pygame, *, chinese=True):
                     )
                     key = pygame_arrow_keys.get(event.key, key)
                     interface.key_up(key)
-                elif event.type == pygame.TEXTINPUT:
+                elif event.type == pygame.TEXTINPUT and window_focused:
                     interface.score_text_input(event.text)
-                elif event.type == pygame.TEXTEDITING:
+                elif event.type == pygame.TEXTEDITING and window_focused:
                     interface.score_text_editing(event.text)
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                      and window_focused):
                     scale = interface.canvas.display_scale()
                     interface.click(event.pos[0] / scale, event.pos[1] / scale)
-                elif event.type == pygame.MOUSEWHEEL:
+                elif event.type == pygame.MOUSEWHEEL and window_focused:
                     interface.scroll_endless_zoom(event.y)
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     interface.release_pointer()
