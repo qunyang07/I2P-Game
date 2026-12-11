@@ -24,13 +24,21 @@ class LeaderboardUnavailable(Exception):
 
 class Leaderboard:
     def __init__(self, path=None):
-        self.path = Path(path) if path is not None else Path.home() / '.i2p_game' / 'leaderboard.sqlite3'
+        self._path = Path(path) if path is not None else None
+
+    @property
+    def path(self):
+        return self._path if self._path is not None else Path.home() / '.i2p_game' / 'leaderboard.sqlite3'
 
     @contextmanager
     def _database(self):
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with closing(sqlite3.connect(self.path)) as database, database:
+            path = self.path
+        except (RuntimeError, OSError) as error:
+            raise LeaderboardUnavailable from error
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(path)) as database, database:
                 database.execute("""
                     CREATE TABLE IF NOT EXISTS endless_scores (
                         id INTEGER PRIMARY KEY,
