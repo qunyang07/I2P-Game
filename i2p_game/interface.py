@@ -1931,7 +1931,10 @@ class Interface:
             pad_status = self.word('已鎖定，點擊解鎖', 'Locked. Click to unlock')
         self.label(868, 237, f'建造點 {pad_index + 1}   {pad_status}',
                    f'Pad {pad_index + 1}   {pad_status}', 15, BLUE)
-        self.prepare_defense_button_start = len(self.buttons)
+        # A paused preparation screen has no HUD buttons. Keep the live
+        # offset so resuming restores focus to the selected defense.
+        if game.phase == 'prepare':
+            self.prepare_defense_button_start = len(self.buttons)
         hovered_defense = None
         for index, defense in enumerate(DEFENSES):
             y = 251 + index * 41
