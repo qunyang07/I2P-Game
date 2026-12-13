@@ -2947,6 +2947,8 @@ class Interface:
         elif game.phase == 'upgrade':
             self.draw_upgrade()
         elif game.phase == 'pause':
+            # Preparation controls were drawn behind the pause overlay.
+            self.buttons.clear()
             self.canvas.translucent_rect(0, 0, WIDTH, HEIGHT, BG, 150)
             self.overlay(266, 234, 620, 250)
             self.label(576, 280, '已暫停', 'Paused', 34, TEXT, 'center')
