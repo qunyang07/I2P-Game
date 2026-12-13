@@ -2964,8 +2964,11 @@ class Interface:
         elif game.phase in ('win', 'loss'):
             self.draw_result(game.phase == 'win')
         if self.exit_confirmation:
+            # Only modal buttons may receive clicks or keyboard focus.
+            self.buttons.clear()
             self.draw_exit_confirmation()
         elif self.demolition_request is not None:
+            self.buttons.clear()
             self.draw_demolition_confirmation()
         if (self.developer_open and game.phase in ('combat', 'prepare', 'upgrade')
                 and not self.confirmation_open):
