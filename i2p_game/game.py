@@ -149,7 +149,9 @@ class Game:
     def queue_wave(self):
         if self.mode == 'endless':
             self.wave_queue = endless.make_wave(self.wave, self.rng)
+            self.giant_slots = endless.giant_slots(self.wave, self.wave_queue, self.rng)
         else:
+            self.giant_slots = set()
             self.wave_queue = list(self.waves[self.wave])
             self.rng.shuffle(self.wave_queue)
         self.route_queue = list(self.entrances)
@@ -219,15 +221,7 @@ class Game:
             self.enemies[-1].facing_right = self.base[0] > x
             self.used_developer_tools = True
             return True
-        if self.mode == 'endless':
-            hp = round(kind.hp * endless.enemy_hp_scale(self.wave)
-                       * (endless.NIGHT_HP_MULTIPLIER if self.night_event else 1))
-        else:
-            hp = kind.hp + 6 * self.wave
-            if self.difficulty == 'hard':
-                hp = round(hp * 1.35)
-        enemy = Enemy(kind_index, x, y, hp, hp, dash_wait=kind.dash_interval)
-        self.enemies.append(enemy)
+        self.enemies.append(self.new_regular_enemy(kind_index, x, y))
         self.used_developer_tools = True
         return True
 
@@ -291,13 +285,18 @@ class Game:
         self.energy -= cost[1]
         return True
 
+    @property
+    def repair_cost(self):
+        """Parts per repair. Wave 1 uses index 0, including its preparation phase."""
+        return REPAIR_COST + self.wave
+
     def repair(self):
         if self.phase != 'prepare':
             return
         if self.base_hp == MAX_BASE_HP:
             self.message('禮堂耐久已滿', 'Auditorium durability is full', error=True)
             return
-        if self.spend((REPAIR_COST, 0)):
+        if self.spend((self.repair_cost, 0)):
             restored = min(REPAIR_HP, MAX_BASE_HP - self.base_hp)
             self.base_hp += restored
             self.add_attack_effect('repair', self.base, radius=BASE_RADIUS, duration=0.90)
@@ -433,7 +432,7 @@ class Game:
                 continue
             dx, dy = enemy.x - self.player_x, enemy.y - self.player_y
             gap = hypot(dx, dy)
-            if gap > self.player_melee_range + ENEMY_KINDS[enemy.kind].radius:
+            if gap > self.player_melee_range + enemy.radius:
                 continue
             self.show_damage_number(
                 enemy.x, enemy.y, min(enemy.hp, damage)
@@ -558,7 +557,7 @@ class Game:
             enemy.player_egg_wait = max(0.0, enemy.player_egg_wait - dt)
             if enemy.hp <= 0 or enemy.player_egg_wait > 0:
                 continue
-            reach = PLAYER_ORBIT_EGG_RADIUS + ENEMY_KINDS[enemy.kind].radius
+            reach = PLAYER_ORBIT_EGG_RADIUS + enemy.radius
             for egg_x, egg_y in eggs:
                 if distance(enemy.x, enemy.y, egg_x, egg_y) <= reach:
                     self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, damage))
@@ -568,21 +567,27 @@ class Game:
                     enemy.player_egg_wait = PLAYER_ORBIT_HIT_INTERVAL
                     break
 
-    def spawn_enemy(self):
-        kind_index = self.wave_queue[self.spawned]
+    def new_regular_enemy(self, kind_index, x, y, *, giant=False):
         kind = ENEMY_KINDS[kind_index]
-        x, y = self.route_queue[self.spawned % len(self.route_queue)]
         if self.mode == 'endless':
-            if kind.boss:
-                self.spawn_endless_boss(kind_index)
-                self.spawned += 1
-                return
             hp_scale = endless.NIGHT_HP_MULTIPLIER if self.night_event else 1
             hp = round(kind.hp * endless.enemy_hp_scale(self.wave) * hp_scale)
+            if giant:
+                hp = round(hp * endless.GIANT_HP_MULTIPLIER)
         else:
             hard_hp = 1.35 if self.difficulty == 'hard' else 1.0
             hp = round((kind.hp + 6 * self.wave) * hard_hp)
-        self.enemies.append(Enemy(kind_index, x, y, hp, hp, dash_wait=kind.dash_interval))
+        return Enemy(kind_index, x, y, hp, hp, dash_wait=kind.dash_interval, giant=giant)
+
+    def spawn_enemy(self):
+        kind_index = self.wave_queue[self.spawned]
+        if self.mode == 'endless' and ENEMY_KINDS[kind_index].boss:
+            self.spawn_endless_boss(kind_index)
+        else:
+            x, y = self.route_queue[self.spawned % len(self.route_queue)]
+            self.enemies.append(self.new_regular_enemy(
+                kind_index, x, y, giant=self.spawned in self.giant_slots,
+            ))
         self.spawned += 1
 
     def spawn_boss(self, kind_index=None):
@@ -894,14 +899,14 @@ class Game:
             elif phase == 2:
                 self.update_boss_crack(boss, state, dt)
 
-    def wall_on_route(self, enemy, kind, dx, dy, length):
+    def wall_on_route(self, enemy, dx, dy, length):
         """Return the first wall intersecting an enemy's straight route to base."""
         squared_length = dx * dx + dy * dy
         if squared_length == 0:
             return None
         nearest = None
         nearest_projection = 1.0
-        blocking_radius = kind.radius + 24
+        blocking_radius = enemy.radius + 24
         for index, tower in enumerate(self.towers):
             if not self.unlocked_pads[index]:
                 continue
@@ -921,7 +926,7 @@ class Game:
             nearest = (index, max(0.0, projection * length - blocking_radius))
         return nearest
 
-    def taunting_wall(self, enemy, kind):
+    def taunting_wall(self, enemy):
         nearest = None
         nearest_gap = float('inf')
         for index, (x, y) in self.boss_attack_walls():
@@ -930,7 +935,7 @@ class Game:
                 continue
             dx, dy = x - enemy.x, y - enemy.y
             length = hypot(dx, dy)
-            if length <= reach + kind.radius and length < nearest_gap:
+            if length <= reach + enemy.radius and length < nearest_gap:
                 nearest = index, dx, dy, length
                 nearest_gap = length
         return nearest
@@ -955,6 +960,8 @@ class Game:
                 speed *= endless.NIGHT_SPEED_MULTIPLIER
             if kind.boss:
                 speed *= 1.75
+            elif enemy.giant:
+                speed *= endless.GIANT_SPEED_MULTIPLIER
         else:
             speed = kind.speed * (1 + 0.08 * self.wave)
             if self.difficulty == 'hard':
@@ -1040,17 +1047,17 @@ class Game:
                 continue
 
             if self.mode == 'endless':
-                taunt = self.taunting_wall(enemy, kind)
+                taunt = self.taunting_wall(enemy)
                 if taunt is not None:
                     index, dx, dy, length = taunt
-                    gap = length - kind.radius - 24
+                    gap = length - enemy.radius - 24
                     self.approach_wall(enemy, kind, index, dx, dy, length, gap, dt)
                     continue
 
             if kind.targets_player:
                 dx, dy = self.player_x - enemy.x, self.player_y - enemy.y
                 length = hypot(dx, dy)
-                attack_distance = kind.radius + 15
+                attack_distance = enemy.radius + 15
                 if length > attack_distance:
                     speed = self.enemy_speed(enemy, kind)
                     travel = min(length - attack_distance, speed * dt)
@@ -1075,8 +1082,8 @@ class Game:
             if length <= 0:
                 continue
 
-            wall = self.wall_on_route(enemy, kind, dx, dy, length)
-            target_distance = BASE_RADIUS + kind.radius + (kind.attack_range if kind.ranged else 0)
+            wall = self.wall_on_route(enemy, dx, dy, length)
+            target_distance = BASE_RADIUS + enemy.radius + (kind.attack_range if kind.ranged else 0)
             room_to_base = max(0.0, length - target_distance)
             if wall is not None and wall[1] < room_to_base:
                 wall_index, distance_to_wall = wall
@@ -1111,7 +1118,7 @@ class Game:
                             self.base_hp = max(0, self.base_hp - damage)
 
             if (enemy.stunned <= 0 and self.hurt_wait <= 0
-                    and distance(enemy.x, enemy.y, self.player_x, self.player_y) < kind.radius + 13):
+                    and distance(enemy.x, enemy.y, self.player_x, self.player_y) < enemy.radius + 13):
                 damage = self.scaled_enemy_damage(kind.player_damage)
                 self.enemy_strike(enemy, (self.player_x, self.player_y), 5)
                 if not self.dev_invincible:
@@ -1130,7 +1137,7 @@ class Game:
             if enemy.hp <= 0:
                 continue
             gap = distance(x, y, enemy.x, enemy.y)
-            enemy_radius = ENEMY_KINDS[enemy.kind].radius if include_enemy_radius else 0
+            enemy_radius = enemy.radius if include_enemy_radius else 0
             target_reach = reach + enemy_radius
             if gap <= target_reach and gap < nearest_gap:
                 nearest_gap, nearest = gap, enemy
@@ -1188,7 +1195,7 @@ class Game:
                     enemy for enemy in self.enemies
                     if enemy.hp > 0
                     and distance(*pad, enemy.x, enemy.y)
-                    <= reach + ENEMY_KINDS[enemy.kind].radius
+                    <= reach + enemy.radius
                 ]
                 if not targets:
                     continue
@@ -1212,7 +1219,7 @@ class Game:
                         length = hypot(dx, dy)
                     if length < 1:
                         dx, dy, length = 0, -1, 1
-                    enemy_radius = ENEMY_KINDS[enemy.kind].radius
+                    enemy_radius = enemy.radius
                     min_x, max_x = self.field[0] + enemy_radius, self.field[0] + self.field[2] - enemy_radius
                     min_y, max_y = self.field[1] + enemy_radius, self.field[1] + self.field[3] - enemy_radius
                     enemy.x = min(max_x, max(min_x, enemy.x + dx / length * enemy_knockback))
@@ -1321,7 +1328,7 @@ class Game:
             if target is not None:
                 dx, dy = target.x - frog.x, target.y - frog.y
                 gap = hypot(dx, dy)
-                contact = LAKE_FROG_RADIUS + ENEMY_KINDS[target.kind].radius
+                contact = LAKE_FROG_RADIUS + target.radius
                 step = min(travel, max(0, gap - contact))
                 if gap > 0:
                     frog.x += dx * step / gap
@@ -1335,7 +1342,7 @@ class Game:
 
     def explode_lake_frog(self, frog):
         for enemy in self.enemies:
-            reach = LAKE_FROG_BLAST_RADIUS + ENEMY_KINDS[enemy.kind].radius
+            reach = LAKE_FROG_BLAST_RADIUS + enemy.radius
             if enemy.hp > 0 and distance(frog.x, frog.y, enemy.x, enemy.y) <= reach:
                 self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, frog.damage))
                 enemy.hp -= frog.damage
@@ -1434,7 +1441,7 @@ class Game:
                 for enemy in self.enemies:
                     if enemy.hp <= 0:
                         continue
-                    t, hit = segment_hit(enemy.x, enemy.y, ENEMY_KINDS[enemy.kind].radius)
+                    t, hit = segment_hit(enemy.x, enemy.y, enemy.radius)
                     if hit and t < first_hit_t:
                         first_hit, first_hit_t = enemy, t
                 if first_hit is not None:
@@ -1490,6 +1497,24 @@ class Game:
                 flight_peak=rng.uniform(*DROP_BURST_HEIGHT),
             ))
 
+    def split_giant(self, enemy):
+        """Separate the pair across the lane without advancing the spawn queue."""
+        kind = ENEMY_KINDS[enemy.kind]
+        target = (self.player_x, self.player_y) if kind.targets_player else self.base
+        dx, dy = target[0] - enemy.x, target[1] - enemy.y
+        length = hypot(dx, dy)
+        offset = kind.radius + 12
+        ox, oy = (-dy * offset / length, dx * offset / length) if length else (offset, 0)
+        left, top, width, height = self.field
+        margin_x, margin_y = kind.radius + abs(ox), kind.radius + abs(oy)
+        cx = max(left + margin_x, min(enemy.x, left + width - margin_x))
+        cy = max(top + margin_y, min(enemy.y, top + height - margin_y))
+        self.add_attack_effect('giant_split', (enemy.x, enemy.y), radius=offset * 2, duration=0.34)
+        for side in (-1, 1):
+            child = self.new_regular_enemy(enemy.kind, cx + side * ox, cy + side * oy)
+            child.attack_pose = AttackPose(enemy.x - child.x, enemy.y - child.y, lift=10, duration=0.22)
+            yield child
+
     def remove_defeated(self):
         survivors = []
         for enemy in self.enemies:
@@ -1513,6 +1538,8 @@ class Game:
                     energy += 1
             rewards = (False,) * parts + (True,) * energy
             self.scatter_drops(enemy.x, enemy.y, rewards)
+            if enemy.giant:
+                survivors.extend(self.split_giant(enemy))
         self.enemies = survivors
         living_stunned = {id(enemy) for enemy in survivors if enemy.stunned > 0}
         for tower in self.towers:
@@ -1535,8 +1562,12 @@ class Game:
         self.energy += 1 + self.endless_cleared // 8
         self.player_hp = min(self.max_player_hp, self.player_hp + round(self.max_player_hp * 0.15))
         self.clear_dog_effects()
-        self.message('波次已清除，可拾取資源或整備',
-                     'Wave cleared. Gather supplies or prepare the defenses.')
+        if self.endless_cleared + 1 == endless.FIRST_GIANT_WAVE:
+            self.message('下一波出現橘色血條的巨怪，擊倒後會分裂成兩隻！',
+                         'Giants with orange health bars appear next wave! Each splits into two.')
+        else:
+            self.message('波次已清除，可拾取資源或整備',
+                         'Wave cleared. Gather supplies or prepare the defenses.')
 
     def check_defeat(self):
         if self.dev_invincible:

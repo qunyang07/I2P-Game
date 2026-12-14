@@ -16,7 +16,7 @@ from .config import (
     MAX_BASE_HP, MUTED,
     PADS, PANEL, FIELD2_START_WAVE, PLAYER_MELEE_COOLDOWN,
     PLAYER_RANGED_RANGE,
-    PURPLE, RED, REPAIR_COST, REPAIR_HP, SHARK_BOSS_KIND, SIDE, TEXT, WIDTH,
+    PURPLE, RED, REPAIR_HP, SHARK_BOSS_KIND, SIDE, TEXT, WIDTH,
     UPGRADE_COSTS, standard_boss_hp,
 )
 from .endless_upgrades import (
@@ -620,7 +620,7 @@ class Interface:
             game.energy = max(game.energy, energy)
         elif self.tutorial_step == TUTORIAL_REPAIR:
             game.base_hp = MAX_BASE_HP - REPAIR_HP
-            game.parts = max(game.parts, REPAIR_COST)
+            game.parts = max(game.parts, game.repair_cost)
 
     def start_next_wave(self):
         self.prepare_selection_active = False
@@ -1489,7 +1489,7 @@ class Interface:
         self.draw_slot_numbers()
         for enemy in game.enemies:
             kind = ENEMY_KINDS[enemy.kind]
-            x, y, radius = enemy.x, enemy.y, kind.radius
+            x, y, radius = enemy.x, enemy.y, enemy.radius
             if camera is not None and not camera.contains(x, y, margin=166):
                 continue
             if enemy.dash_left > 0 and enemy.stunned <= 0:
@@ -1533,7 +1533,11 @@ class Interface:
                     if egg_y >= y:
                         draw_orbit_egg(draw, egg_x, egg_y, angle, dormant=dormant)
             else:
-                sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot)
+                artwork = kind.artwork
+                if enemy.giant:
+                    artwork = f'giant_{artwork}'
+                    sprite_foot = pose_y + ENEMY_FOOT_OFFSET * endless.GIANT_SIZE
+                sprite_top = draw.sprite(artwork, pose_x, sprite_foot)
             if enemy.knockback_effect > 0:
                 icon_x = (x - radius - 25 if x > game.base[0]
                           else x + radius + 3)
@@ -1554,7 +1558,10 @@ class Interface:
                     center_y = lamp_top + lamp_height * (lamp_index + 0.5) / 3
                     draw.circle(lamp_left + lamp_width / 2, center_y,
                                 bulb_radius, color if lamp_color == color else inactive)
-            if not kind.boss:
+            if enemy.giant:
+                self.bar(pose_x - 26, sprite_top - 9, 52, 6,
+                         enemy.hp / enemy.max_hp, '#ffa137', border=1)
+            elif not kind.boss:
                 self.bar(pose_x - 17, sprite_top - 6, 34, 4,
                          enemy.hp / enemy.max_hp, RED, border=1)
             elif camera is not None:
@@ -1961,7 +1968,7 @@ class Interface:
             if active_defense is not None:
                 self.draw_defense_tooltip(active_defense)
         self.draw_priced_button((868, 461, 246, 50), ('修理禮堂', 'Repair auditorium'),
-                                self.repair_auditorium, GREEN, 'R', (REPAIR_COST, None),
+                                self.repair_auditorium, GREEN, 'R', (game.repair_cost, None),
                                 size=16, english_size=13)
         self.draw_tower_upgrade_button(tower, endless_mode)
         self.button(868, 570, 246, 30, ('Del  拆除選取設施', 'Del  Dismantle defense'),
@@ -1983,10 +1990,12 @@ class Interface:
 
     def draw_resource_cost(self, x, y, parts, energy, *, primary=False):
         draw_resource_icon(self.canvas, x, y, energy=False)
+        if energy is None:
+            self.text(x + 11, y, str(parts), 14, BG if primary else GOLD, 'w')
+            return
         self.text(x + 23, y, str(parts), 14, BG if primary else GOLD, 'e')
-        if energy is not None:
-            draw_resource_icon(self.canvas, x + 43, y, energy=True)
-            self.text(x + 71, y, str(energy), 14, BG if primary else PURPLE, 'e')
+        draw_resource_icon(self.canvas, x + 43, y, energy=True)
+        self.text(x + 71, y, str(energy), 14, BG if primary else PURPLE, 'e')
 
     def draw_priced_button(self, bounds, title, action, accent, hotkey, cost,
                            *, size, english_size, subtitle=None, latin_scale=1.0):
@@ -1997,7 +2006,9 @@ class Interface:
         title_y, cost_y = (y + 10, y + 25) if subtitle else (y + 17, y + 35)
         self.label(label_x, title_y, *title, size, BG, 'center',
                    english_size=english_size, latin_scale=latin_scale)
-        cost_x = label_x - (32 if cost[1] is not None else 8)
+        cost_x = label_x - 32
+        if cost[1] is None:
+            cost_x = label_x - 5 - self.canvas.text_width(str(cost[0]), 14) / 2
         self.draw_resource_cost(cost_x, cost_y, *cost, primary=True)
         if subtitle:
             self.label(label_x, y + 39, *subtitle, 13, BG, 'center',
@@ -2145,8 +2156,8 @@ class Interface:
              'In prep: [↑][↓] defense, [←][→] pad, [Enter] / [1]–[5] build, [Delete] dismantle.'),
             ('紅綠燈暈眩群敵；圍牆擋路但會被打壞；成功湖淹一隻敵人。', 'Traffic light stuns groups; walls block and break; Cheng Kung Lake drowns one enemy.'),
             ('牛排範圍攻擊並擊退敵人；奶蛋發射器遠攻並波及附近敵人。', 'Steak attacks and knocks back nearby enemies; egg launcher fires far and splashes.'),
-            ('[R] 修禮堂，[U] 升級設施，[Backspace] 開始下一波。',
-             '[R] repairs the auditorium, [U] upgrades a defense, and [Backspace] starts the next wave.'),
+            ('[R] 修禮堂（每波多花 1 個零件），[U] 升級設施，[Backspace] 開始下一波。',
+             '[R] repair (+1 part per wave), [U] upgrade a defense, [Backspace] start next wave.'),
             ('熊耐打近攻；小熊會衝刺；牛來會發射紅色光彈。',
              'Bear is tough and melee. Small bears dash. Niulai fires red bolts.'),
             ('奶龍血量中等、移動快，會追擊玩家並造成中高傷害；第二波開始出現。', 'From wave 2, Nailong has medium HP, chases you quickly, and hits hard.'),
@@ -2230,18 +2241,25 @@ class Interface:
                 else:
                     damage_zh = f'玩家 {kind.player_damage} / 禮堂 {kind.base_damage}'
                     damage_en = f'Player {kind.player_damage} / base {kind.base_damage}'
-                phase_attacks = ()
                 if shark:
-                    phase_attacks = (
-                        ('二、三階招式', 'Phase 2–3 attacks',
-                         '破浪衝刺：橫向離開預警路線。潮汐爆破：避開依序爆發的水柱。',
-                         'Surf rush: sidestep the lane. Tidal eruptions: avoid the marked geysers.'),
+                    special_row = (
+                        '二、三階招式', 'Phase 2–3 attacks',
+                        '破浪衝刺：橫向離開預警路線。潮汐爆破：避開依序爆發的水柱。',
+                        'Surf rush: sidestep the lane. Tidal eruptions: avoid the marked geysers.',
                     )
                 elif kind.boss:
-                    phase_attacks = (
-                        ('二、三階招式', 'Phase 2–3 attacks',
-                         '二階避開繞身奶蛋，三階看地面預警並移到裂線之間',
-                         'Dodge orbiting eggs; then move into the gaps between fissures.'),
+                    special_row = (
+                        '二、三階招式', 'Phase 2–3 attacks',
+                        '二階避開繞身奶蛋，三階看地面預警並移到裂線之間',
+                        'Dodge orbiting eggs; then move into the gaps between fissures.',
+                    )
+                else:
+                    special_row = (
+                        '巨大化', 'Giants',
+                        f'無限模式第 {endless.FIRST_GIANT_WAVE} 波起，生命 ×{endless.GIANT_HP_MULTIPLIER:g}、'
+                        f'移速 ×{endless.GIANT_SPEED_MULTIPLIER:g}，擊倒後分裂成兩隻同種小怪。',
+                        f'Endless wave {endless.FIRST_GIANT_WAVE}+, {endless.GIANT_HP_MULTIPLIER:g}× HP, '
+                        f'{endless.GIANT_SPEED_MULTIPLIER:g}× speed. Splits into two regulars on defeat.',
                     )
                 if shark:
                     scaling = ('後兩階移速 ×1.2／×1.35；無限模式依波次提升',
@@ -2258,7 +2276,7 @@ class Interface:
                      f'{kind.attack_interval:g} s'),
                     ('索敵模式', 'Targeting', target_zh, target_en),
                     ('特性', 'Special', special_zh, special_en),
-                    *phase_attacks,
+                    special_row,
                     ('波次成長', 'Wave scaling', *scaling),
                 )))
             return profiles
@@ -2474,7 +2492,7 @@ class Interface:
              ('升級會消耗零件與能量，效果依設施種而異。', 'Upgrades cost parts and energy. Their benefits depend on the defense.')),
             (('修復大禮堂', 'Repair the auditorium'), ('R',),
              ('禮堂耐久已降低供練習。點右側亮框或按 [R] 修復。', 'The auditorium needs a practice repair. Click the highlighted button or press [R].'),
-             ('修復會消耗零件。實戰中，紅光提醒你禮堂受傷。', 'Repairs use parts. During a live wave, red edges warn you when the auditorium takes damage.')),
+             ('修復費用每波增加 1 個零件。實戰中，紅光表示禮堂受傷。', 'Repairs cost 1 more part per wave. Red edges warn you when the auditorium takes damage.')),
             (('開始正式第一波', 'Start the first live wave'), ('BACKSPACE',),
              ('點右側亮框或按 [Backspace]，從頭開始正式遊戲。', 'Click the highlighted button or press [Backspace] to start a fresh run.'),
              ('戰鬥中可按 [Q] 切換倍速、[Esc] 暫停。擊倒敵人可累積經驗。', '[Q] changes speed, [Esc] pauses, and defeating enemies earns experience.')),

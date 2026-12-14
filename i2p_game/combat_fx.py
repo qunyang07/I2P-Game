@@ -214,6 +214,9 @@ class CombatEffects:
         aim = heading(origin, point)
         if style == 'sweep':
             self.sweep(origin, effect.radius, progress)
+        elif style == 'giant_split':
+            self.sparks(origin, progress, GOLD, effect.radius, count=10, turn=0.15)
+            self.sparks(origin, progress, CORAL, effect.radius * 0.7, count=6, turn=0.5)
         elif style == 'boss_step':
             x, y = origin
             for index, side in enumerate((-1.0, -0.50, 0.45, 1.0)):

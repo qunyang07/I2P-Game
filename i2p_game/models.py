@@ -3,7 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .config import DROP_BLINK_AFTER
+from .config import DROP_BLINK_AFTER, ENEMY_KINDS
+from .endless import GIANT_SIZE
 
 
 @dataclass
@@ -37,6 +38,12 @@ class Enemy:
     facing_right: bool = False
     player_egg_wait: float = 0.0
     stun_recovery: float = 0.0
+    giant: bool = False
+
+    @property
+    def radius(self):
+        radius = ENEMY_KINDS[self.kind].radius
+        return round(radius * GIANT_SIZE) if self.giant else radius
 
 
 @dataclass

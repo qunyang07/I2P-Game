@@ -23,6 +23,8 @@ Both commands launch the same game. English, Latin text, and numbers use the bun
 
 Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting on wave 15, Bosses can appear alongside regular enemies. Tralalero Tralala joins Tung Tung Tung Sahur on Boss waves from wave 20. These waves feature two Bosses, rising to three from wave 40. Each Boss advances through its own three stages. The run ends when either the defender or the auditorium runs out of health, and the results screen shows how many waves you cleared.
 
+From Endless wave 11, one random regular enemy becomes a giant. The number increases by one every five waves, capped at 10% of regular spawns. Giants have orange health bars, 2.5× normal HP and 70% movement speed. Defeating one releases two regular enemies of the same type. Both must be defeated to clear the wave.
+
 After a daytime Endless wave, there is a 12% chance that the next wave will be a night event. A warning appears during preparation. During the event, the map switches to its night palette and enemies move 18% faster, have 25% more health, and drop more resources. A defeated Endless Boss drops 12 parts and 6 energy by day, or 16 parts and 8 energy at night.
 
 ## Endless leaderboard
@@ -57,6 +59,7 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 - The defender's starting ranged interval is **0.49 seconds**. Melee attacks hit enemies within a circle around the defender, and the defender and Boss have directional walk animations.
 - A Boss returns from another entry point after its first two health bars are depleted. Tung Tung Tung Sahur uses orbiting eggs in stage two and swings its club to send fissures across the ground in stage three. Tralalero Tralala marks a lane before charging in stage two. In stage three, it marks up to three spots near the defender where geysers erupt in sequence.
 - Parts and energy fly toward the defender when nearby. Uncollected drops flash after 16 seconds on the ground and disappear after 20 seconds. Dismantling a defense refunds half of its build and upgrade costs, rounded down for each resource.
+- In every mode, repairing the auditorium restores up to 38 HP. Each repair costs 4 parts on Wave 1 and 1 more part per wave. The price stays the same throughout a wave, including Boss preparation.
 - Each level-up offers three random choices. Standard upgrades cover damage, health, movement speed, melee reach, ranged fire rate, and loot pickup range. Endless also offers multishot, larger bolts, shorter melee cooldown, and orbiting eggs that damage enemies and intercept hostile projectiles.
 - Standard defenses reach Lv.3. Endless defenses have no level cap. At Lv.4, the egg launcher gains multishot, construction walls draw in nearby enemies, Steak collects nearby drops, and Cheng Kung Lake summons short-lived NaiFrogs that seek enemies and deal splash damage. The built-in upgrade panel shows each effect and its cost.
 

@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+from .config import ENEMY_KINDS
+from .endless import GIANT_SIZE
+
 ASSET_DIR = Path(__file__).resolve().parent.parent / "assets"
 NEW_IMAGE_DIR = ASSET_DIR / "images(new)"
 
@@ -59,6 +62,13 @@ SPRITE_SIZES = {
     "egg_launcher": (52, 46),
     "egg": (19, 21),
 }
+
+# Reuse the same source image at both sizes in each renderer.
+for kind in ENEMY_KINDS:
+    if not kind.boss:
+        name = f"giant_{kind.artwork}"
+        ARTWORK_FILES[name] = ARTWORK_FILES[kind.artwork]
+        SPRITE_SIZES[name] = tuple(round(side * GIANT_SIZE) for side in SPRITE_SIZES[kind.artwork])
 
 # Align warnings to the visible edge of the decal, above the faint PNG fringe.
 SPRITE_CROP_ALPHA = {

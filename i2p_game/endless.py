@@ -2,7 +2,7 @@
 
 from math import cos, isqrt, pi, sin, tau
 
-from .config import BASE, BOSS_KIND, SHARK_BOSS_KIND
+from .config import BASE, BOSS_KIND, ENEMY_KINDS, SHARK_BOSS_KIND
 
 
 WORLD_WIDTH, WORLD_HEIGHT = 1312, 912
@@ -12,6 +12,10 @@ MIDDLE_PAD_COUNT = 16
 CORNER_PAD_INSET = 120
 CORNER_PAD_DISTANCE_RATIO = 0.67
 BOSS_INTERVAL = 5
+FIRST_GIANT_WAVE = 11
+GIANT_SIZE = 1.6
+GIANT_HP_MULTIPLIER = 2.5
+GIANT_SPEED_MULTIPLIER = 0.7
 FIRST_MIXED_BOSS_WAVE = 15
 FIRST_SHARK_BOSS_WAVE = 20
 NIGHT_CHANCE = 0.12
@@ -76,6 +80,16 @@ def make_wave(index, rng):
         kind = SHARK_BOSS_KIND if number >= FIRST_SHARK_BOSS_WAVE and index % 2 == 0 else BOSS_KIND
         regulars.insert(position, kind)
     return regulars
+
+
+def giant_slots(index, wave, rng):
+    """Randomly promote one more regular every five waves, up to 10%."""
+    number = index + 1
+    if number < FIRST_GIANT_WAVE:
+        return set()
+    regulars = [slot for slot, kind in enumerate(wave) if not ENEMY_KINDS[kind].boss]
+    count = min(1 + (number - FIRST_GIANT_WAVE) // 5, len(regulars) // 10)
+    return set(rng.sample(regulars, count))
 
 
 def spawn_interval(index):

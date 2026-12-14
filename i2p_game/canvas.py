@@ -171,12 +171,12 @@ class PygameCanvas:
         self.display = screen
         self.logical_size = WIDTH, HEIGHT
         source_art = {
-            name: pygame.image.load(str(path)).convert_alpha()
-            for name, path in ARTWORK_FILES.items()
+            path: pygame.image.load(str(path)).convert_alpha()
+            for path in set(ARTWORK_FILES.values())
         }
         self.source_art = {
-            name: self._visible_art(name, image)
-            for name, image in source_art.items()
+            name: self._visible_art(name, source_art[path])
+            for name, path in ARTWORK_FILES.items()
         }
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
