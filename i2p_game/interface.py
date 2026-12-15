@@ -13,7 +13,8 @@ from .combat_fx import CombatEffects, GROUND_EFFECTS, posed_position
 from .config import (
     BASE_RADIUS, BG, BLUE, BORDER, BOSS_PHASE_COUNT, BOSS_WAVE,
     DEFENSES, DOG_EFFECT_DURATION, ENEMY_KINDS, FIELD, GOLD, GREEN, HARD_WAVES, HEIGHT,
-    MAX_BASE_HP, MUTED,
+    MAX_BASE_HP, MAX_CONTROLS_PER_ENEMY, MILK_EGG_HATCH_TIME, MILK_EGG_HP_RATIO, MILK_EGG_INTERVAL, MUTED,
+    NAIMOUSE_KIND,
     PADS, PANEL, FIELD2_START_WAVE, PLAYER_MELEE_COOLDOWN,
     PLAYER_RANGED_RANGE,
     PURPLE, RED, REPAIR_HP, SHARK_BOSS_KIND, SIDE, TEXT, WIDTH,
@@ -1498,10 +1499,17 @@ class Interface:
                 draw.circle(x, y, radius + 7, '#4e613c', outline=GOLD, width=2)
             elif enemy.slowed:
                 draw.circle(x, y, radius + 4, '#427085', outline=BLUE)
-            draw.circle(x, y, radius, '#63323c', outline=kind.color, width=2)
+            outline = '#ff424b' if enemy.is_milk_egg else kind.color
+            draw.circle(x, y, radius, '#63323c', outline=outline, width=2)
             pose_x, pose_y = posed_position(x, y, enemy.attack_pose)
             sprite_foot = pose_y + (BOSS_FOOT_OFFSET if kind.boss else ENEMY_FOOT_OFFSET)
-            if enemy.kind == SHARK_BOSS_KIND:
+            if enemy.is_milk_egg:
+                if enemy.hatch_left < 1 and not enemy.stunned:
+                    pose_x += 2 * sin(enemy.hatch_left * 35)
+                sprite_top = draw.sprite('milk_egg', pose_x, sprite_foot)
+                self.bar(x - 14, y + 14, 28, 5, 1 - enemy.hatch_left / MILK_EGG_HATCH_TIME,
+                         GOLD, border=1)
+            elif enemy.kind == SHARK_BOSS_KIND:
                 attack = game.shark_attack_for(enemy)
                 if isinstance(attack, SharkDash):
                     sprite_foot -= 9 * sin(attack.progress * pi)
@@ -1537,6 +1545,8 @@ class Interface:
                 if enemy.giant:
                     artwork = f'giant_{artwork}'
                     sprite_foot = pose_y + ENEMY_FOOT_OFFSET * endless.GIANT_SIZE
+                if enemy.kind == NAIMOUSE_KIND and enemy.walking and enemy.attack_pose is None:
+                    sprite_foot -= 3 * abs(sin(enemy.walk_distance * 0.14))
                 sprite_top = draw.sprite(artwork, pose_x, sprite_foot)
             if enemy.knockback_effect > 0:
                 icon_x = (x - radius - 25 if x > game.base[0]
@@ -2087,8 +2097,13 @@ class Interface:
         if defense.mode == 'trap':
             description = ('淹沒單一敵人，Boss 則受到傷害。',
                            'Defeats one enemy. Damages bosses.')
-        for line_index, line in enumerate(wrap(self.word(*description), width=32)):
-            self.text(x + 88, y + 49 + line_index * 17, line, 13, TEXT)
+        if defense.mode in ('stun', 'dog'):
+            self.label(x + 88, y + 49, *description, 13, TEXT)
+            self.label(x + 88, y + 66, f'每隻敵人暈眩、擊退合計限 {MAX_CONTROLS_PER_ENEMY} 次',
+                       f'{MAX_CONTROLS_PER_ENEMY} stuns + pushes total per enemy', 12, TEXT)
+        else:
+            for line_index, line in enumerate(wrap(self.word(*description), width=32)):
+                self.text(x + 88, y + 49 + line_index * 17, line, 13, TEXT)
         if defense.durability:
             stats = (f'耐久 {defense.durability}', f'Durability {defense.durability}')
         else:
@@ -2161,11 +2176,13 @@ class Interface:
             ('熊耐打近攻；小熊會衝刺；牛來會發射紅色光彈。',
              'Bear is tough and melee. Small bears dash. Niulai fires red bolts.'),
             ('奶龍血量中等、移動快，會追擊玩家並造成中高傷害；第二波開始出現。', 'From wave 2, Nailong has medium HP, chases you quickly, and hits hard.'),
+            ('奶鼠會下紅色奶蛋。金色進度條滿時孵出克隆體，擊倒克隆體不掉資源。',
+             'Break red eggs before the gold bar fills. Naimouse clones drop no resources.'),
             ('一般模式擊敗最終 Boss 獲勝。兩種模式都在任一血條歸零時結束。',
              'Defeat the final boss to win Standard. The run ends if either HP bar reaches zero.'),
         )
         for index, row in enumerate(rows):
-            self.draw_key_hint(210, 203 + index * 31, *row, 15, MUTED)
+            self.draw_key_hint(210, 203 + index * 29, *row, 15, MUTED)
         self.button(476, 548, 200, 42, ('返回主界面', 'Back to main screen'), self.title)
 
     @staticmethod
@@ -2226,7 +2243,12 @@ class Interface:
                         special_zh, special_en = '遠程攻擊', 'Ranged attacker'
                     else:
                         target_zh, target_en = '朝基地前進', 'Advances toward the base'
-                        if kind.dash_interval:
+                        if index == NAIMOUSE_KIND:
+                            special_zh = (f'每行走 {MILK_EGG_INTERVAL:g} 秒產下紅色奶蛋（生命 {MILK_EGG_HP_RATIO:.0%}），'
+                                          f'{MILK_EGG_HATCH_TIME:g} 秒後孵出克隆體，克隆體不掉零件或能量。')
+                            special_en = (f'Lays a red egg ({MILK_EGG_HP_RATIO:.0%} HP) every {MILK_EGG_INTERVAL:g}s of walking. '
+                                          f'Hatches in {MILK_EGG_HATCH_TIME:g}s. Clones drop no parts or energy.')
+                        elif kind.dash_interval:
                             special_zh = f'每 {kind.dash_interval:g} 秒衝刺 {kind.dash_duration:g} 秒'
                             special_en = f'Dashes for {kind.dash_duration:g}s every {kind.dash_interval:g}s'
                         else:
@@ -2325,6 +2347,13 @@ class Interface:
             durability_en = f'{defense.durability} HP' if defense.durability else '—'
             cost_zh = f'{defense.cost[0]} 零件 / {defense.cost[1]} 能量'
             cost_en = f'{defense.cost[0]} parts / {defense.cost[1]} energy'
+            control_rows = ()
+            if defense.mode in ('stun', 'dog'):
+                control_rows = ((
+                    '控制上限', 'Control limit',
+                    f'每隻敵人合計最多被擊退或暈眩 {MAX_CONTROLS_PER_ENEMY} 次，達上限後牛排仍會造成傷害。',
+                    f'{MAX_CONTROLS_PER_ENEMY} stuns and knockbacks combined per enemy. Steak still deals damage.',
+                ),)
             profiles.append((defense.name[0], defense.name[1], defense.artwork, (
                 ('耐久', 'Durability', durability_zh, durability_en),
                 ('射程', 'Range', range_zh, range_en),
@@ -2333,6 +2362,7 @@ class Interface:
                 ('索敵模式', 'Targeting', targeting_zh, targeting_en),
                 ('建造花費', 'Build cost', cost_zh, cost_en),
                 ('特性 / 升級', 'Special / upgrade', special_zh, special_en),
+                *control_rows,
             )))
         return profiles
 

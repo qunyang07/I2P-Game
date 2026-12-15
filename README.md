@@ -56,6 +56,8 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 
 ## Combat and upgrades
 
+- **Naimouse (奶鼠)** appears from wave 2 in Normal, Hard, and Endless. It attacks in melee and lays a red milk egg every 3 seconds of walking. Each egg has 40% of a regular Naimouse's HP. Break it before the gold bar fills in 4 seconds or a new Naimouse will hatch. Eggs survive their parent and count toward clearing the wave. Hatched clones grant XP and count as kills but drop no parts or energy, even at night.
+- Each enemy can be stunned by traffic lights or knocked back by Steak **three times in total** across all towers. The limit carries over between phases of the same Boss. Steak still deals damage after the limit is reached.
 - The defender's starting ranged interval is **0.49 seconds**. Melee attacks hit enemies within a circle around the defender, and the defender and Boss have directional walk animations.
 - A Boss returns from another entry point after its first two health bars are depleted. Tung Tung Tung Sahur uses orbiting eggs in stage two and swings its club to send fissures across the ground in stage three. Tralalero Tralala marks a lane before charging in stage two. In stage three, it marks up to three spots near the defender where geysers erupt in sequence.
 - Parts and energy fly toward the defender when nearby. Uncollected drops flash after 16 seconds on the ground and disappear after 20 seconds. Dismantling a defense refunds half of its build and upgrade costs, rounded down for each resource.

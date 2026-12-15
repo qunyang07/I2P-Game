@@ -19,8 +19,9 @@ from .config import (
     DROP_BURST_DISTANCE, DROP_BURST_HEIGHT, DROP_BURST_TIME,
     DROP_COLLECT_RANGE, DROP_DESPAWN_AFTER,
     EGG_PROJECTILE_SPEED, ENEMY_KINDS, ENTRANCES,
-    FIELD, HARD_PAD_COSTS, HARD_SPAWN_INTERVALS, HARD_WAVES, MAX_BASE_HP,
-    NIULAI_PROJECTILE_COLOR,
+    FIELD, HARD_PAD_COSTS, HARD_SPAWN_INTERVALS, HARD_WAVES, MAX_BASE_HP, MAX_CONTROLS_PER_ENEMY,
+    MILK_EGG_HATCH_TIME, MILK_EGG_HP_RATIO, MILK_EGG_INTERVAL, MILK_EGG_RADIUS,
+    NAIMOUSE_KIND, NIULAI_PROJECTILE_COLOR,
     PADS, PLAYER_MELEE_COOLDOWN,
     PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RANGED_INTERVAL,
     PLAYER_RANGED_RANGE, REPAIR_COST, REPAIR_HP, SPAWN_INTERVALS,
@@ -104,6 +105,7 @@ class Game:
         self.attack_wait = self.hurt_wait = 0.0
         self.melee_wait = self.melee_flash = 0.0
         self.parts = self.energy = self.kills = self.xp = 0
+        self.loot_kills = 0
         self.level, self.next_xp = 1, 100
         self.upgrade_choices = ()
         self.elapsed = 0.0
@@ -649,6 +651,7 @@ class Game:
             state = BossCombatState(phase=phase, entrance_index=entrance, crack_wait=delay,
                                     shark_wait=delay)
             self.enemies[index] = self.new_endless_boss(state, enemy.kind)
+            self.enemies[index].control_count = enemy.control_count
             name_zh, name_en = ENEMY_KINDS[enemy.kind].name
             self.message(f'{name_zh} 第 {phase + 1} 階段從另一側進場！',
                          f'{name_en} has returned from another edge for phase {phase + 1}!')
@@ -691,7 +694,8 @@ class Game:
                 y = self.rng.uniform(top, bottom)
             hp = enemy.max_hp
             self.enemies[index] = Enemy(
-                enemy.kind, x, y, hp, hp, facing_right=self.base[0] > x
+                enemy.kind, x, y, hp, hp, facing_right=self.base[0] > x,
+                control_count=enemy.control_count,
             )
             phase_number = self.boss_phase + 1
             if self.difficulty == 'hard':
@@ -1007,10 +1011,33 @@ class Game:
         if tower.hp == 0:
             self.towers[index] = None
 
+    def lay_milk_eggs(self, mouse, dx, dy, travel):
+        # Only time actually spent walking counts, including approaches to walls.
+        speed = self.enemy_speed(mouse, ENEMY_KINDS[mouse.kind])
+        mouse.lay_elapsed += travel / speed
+        while mouse.lay_elapsed + 1e-9 >= MILK_EGG_INTERVAL:
+            mouse.lay_elapsed = max(0.0, mouse.lay_elapsed - MILK_EGG_INTERVAL)
+            behind = mouse.radius + MILK_EGG_RADIUS + mouse.lay_elapsed * speed
+            left, top, width, height = self.field
+            margin = ENEMY_KINDS[NAIMOUSE_KIND].radius
+            x = max(left + margin, min(left + width - margin, mouse.x - dx * behind))
+            y = max(top + margin, min(top + height - margin, mouse.y - dy * behind))
+            egg = self.new_regular_enemy(NAIMOUSE_KIND, x, y)
+            egg.hp = egg.max_hp = round(egg.max_hp * MILK_EGG_HP_RATIO)
+            egg.hatch_left = MILK_EGG_HATCH_TIME
+            self.enemies.append(egg)
+
     def move_enemy(self, enemy, dx, dy, length, travel):
         enemy.x += dx * travel / length
         enemy.y += dy * travel / length
-        if not ENEMY_KINDS[enemy.kind].boss or travel <= 0:
+        if travel <= 0:
+            return
+        if enemy.kind == NAIMOUSE_KIND:
+            enemy.walking = True
+            enemy.walk_distance += travel
+            self.lay_milk_eggs(enemy, dx / length, dy / length, travel)
+            return
+        if not ENEMY_KINDS[enemy.kind].boss:
             return
         enemy.walking = True
         if dx:
@@ -1024,7 +1051,10 @@ class Game:
                                    radius=14, duration=0.28)
 
     def move_enemies(self, dt):
-        for enemy in self.enemies:
+        # Newly laid eggs start their countdown on the next tick.
+        for enemy in self.enemies.copy():
+            if enemy.hp <= 0:
+                continue
             kind = ENEMY_KINDS[enemy.kind]
             enemy.walking = False
             enemy.stun_recovery = max(0.0, enemy.stun_recovery - dt)
@@ -1041,6 +1071,9 @@ class Game:
                     enemy.stun_elapsed = 0.0
             if enemy.stunned > 0:
                 enemy.stunned = max(0.0, enemy.stunned - dt)
+                continue
+            if enemy.is_milk_egg:
+                enemy.hatch_left -= dt
                 continue
             wave = self.crack_wave_for(enemy) if kind.boss else None
             if (wave is not None and wave.warning_progress is not None) or self.shark_attack_for(enemy):
@@ -1209,7 +1242,9 @@ class Game:
                         enemy.x, enemy.y, min(enemy.hp, damage)
                     )
                     enemy.hp -= damage
-                    enemy.knockback_effect = DOG_KNOCKBACK_EFFECT_DURATION
+                    if enemy.is_milk_egg or enemy.control_count >= MAX_CONTROLS_PER_ENEMY:
+                        self.add_attack_effect('bark_hit', impact, impact, duration=0.27)
+                        continue
                     enemy_knockback = (knockback * 0.5
                                        if ENEMY_KINDS[enemy.kind].boss else knockback)
                     dx, dy = enemy.x - pad[0], enemy.y - pad[1]
@@ -1224,6 +1259,9 @@ class Game:
                     min_y, max_y = self.field[1] + enemy_radius, self.field[1] + self.field[3] - enemy_radius
                     enemy.x = min(max_x, max(min_x, enemy.x + dx / length * enemy_knockback))
                     enemy.y = min(max_y, max(min_y, enemy.y + dy / length * enemy_knockback))
+                    if (enemy.x, enemy.y) != impact:
+                        enemy.control_count += 1
+                        enemy.knockback_effect = DOG_KNOCKBACK_EFFECT_DURATION
                     self.add_attack_effect('bark_hit', impact, (enemy.x, enemy.y),
                                            duration=0.27)
 
@@ -1235,8 +1273,9 @@ class Game:
             if defense.mode == 'stun':
                 targets = [
                     enemy for enemy in self.enemies
-                    if enemy.hp > 0 and distance(*pad, enemy.x, enemy.y) <= reach
-                    and (not endless_mode or enemy.stun_recovery == 0)
+                    if enemy.hp > 0 and enemy.control_count < MAX_CONTROLS_PER_ENEMY
+                    and enemy.stunned == 0 and enemy.stun_recovery == 0
+                    and distance(*pad, enemy.x, enemy.y) <= reach
                 ]
                 if not targets:
                     continue
@@ -1245,22 +1284,19 @@ class Game:
                 tower.attack_pose = AttackPose(lift=3, duration=0.24)
                 self.add_attack_effect('stop_wave', pad, radius=reach, duration=0.40)
                 for enemy in targets:
+                    boss = ENEMY_KINDS[enemy.kind].boss
+                    applied = boss_duration if boss else duration
+                    enemy.control_count += 1
+                    enemy.stunned = enemy.stun_duration = applied
+                    enemy.stun_elapsed = 0.0
+                    if endless_mode:
+                        enemy.stun_recovery = applied + (1.0 if boss else 0.55)
                     self.add_attack_effect('stop_hit', pad, (enemy.x, enemy.y),
                                            duration=0.30)
-                    applied = duration
-                    if endless_mode:
-                        boss = ENEMY_KINDS[enemy.kind].boss
-                        applied = boss_duration if boss else duration
-                        enemy.stun_recovery = applied + (1.0 if boss else 0.55)
-                    if applied >= enemy.stunned:
-                        enemy.stunned = applied
-                        enemy.stun_duration = applied
-                        enemy.stun_elapsed = 0.0
-                tower.wait = cooldown
-                tower.wait_total = tower.wait
-                for enemy in targets:
                     if not any(target is enemy for target in tower.stun_targets):
                         tower.stun_targets.append(enemy)
+                tower.wait = cooldown
+                tower.wait_total = tower.wait
                 tower.effect = max(
                     (enemy.stunned for enemy in tower.stun_targets), default=0.0
                 )
@@ -1518,6 +1554,18 @@ class Game:
     def remove_defeated(self):
         survivors = []
         for enemy in self.enemies:
+            # Resolve eggs after damage so a hit on the last tick can still break one.
+            if enemy.is_milk_egg:
+                if enemy.hp > 0 and enemy.hatch_left > 1e-9:
+                    survivors.append(enemy)
+                else:
+                    self.add_attack_effect('shell_break', (enemy.x, enemy.y), duration=0.32)
+                    if enemy.hp > 0:
+                        child = self.new_regular_enemy(NAIMOUSE_KIND, enemy.x, enemy.y)
+                        child.is_clone = True
+                        child.attack_pose = AttackPose(lift=9, duration=0.24)
+                        survivors.append(child)
+                continue
             if enemy.hp > 0:
                 survivors.append(enemy)
                 continue
@@ -1527,12 +1575,16 @@ class Game:
             if hard:
                 xp_gain = round(xp_gain * 1.5)
             self.xp += xp_gain
+            # Hatchlings count for XP and kills without changing the normal energy drop cycle.
+            if enemy.is_clone:
+                continue
+            self.loot_kills += 1
             boss = ENEMY_KINDS[enemy.kind].boss
             if self.mode == 'endless' and boss:
                 parts, energy = (16, 8) if self.night_event else (12, 6)
             else:
                 parts = 2 if hard else 1
-                energy = int(hard or self.tutorial_active or self.kills % 2 == 0 or boss)
+                energy = int(hard or self.tutorial_active or self.loot_kills % 2 == 0 or boss)
                 if self.night_event:
                     parts += 1
                     energy += 1

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .config import DROP_BLINK_AFTER, ENEMY_KINDS
+from .config import DROP_BLINK_AFTER, ENEMY_KINDS, MILK_EGG_RADIUS
 from .endless import GIANT_SIZE
 
 
@@ -39,9 +39,19 @@ class Enemy:
     player_egg_wait: float = 0.0
     stun_recovery: float = 0.0
     giant: bool = False
+    lay_elapsed: float = 0.0
+    hatch_left: float | None = None
+    is_clone: bool = False
+    control_count: int = 0
+
+    @property
+    def is_milk_egg(self):
+        return self.hatch_left is not None
 
     @property
     def radius(self):
+        if self.is_milk_egg:
+            return MILK_EGG_RADIUS
         radius = ENEMY_KINDS[self.kind].radius
         return round(radius * GIANT_SIZE) if self.giant else radius
 

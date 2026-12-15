@@ -46,6 +46,7 @@ DROP_BURST_HEIGHT = (12, 22)
 DROP_BURST_TIME = (0.24, 0.36)
 DROP_BLINK_AFTER = 16.0
 DROP_DESPAWN_AFTER = 20.0
+MAX_CONTROLS_PER_ENEMY = 3
 DOG_KNOCKBACK_DISTANCE = 34
 DOG_EFFECT_DURATION = 0.38
 DOG_KNOCKBACK_EFFECT_DURATION = 0.55
@@ -98,9 +99,16 @@ ENEMY_KINDS = (
               boss=True, xp_reward=60),
     EnemyKind(('Tralalero Tralala', 'Tralalero Tralala'), 'shark',
               1350, 30, 25, 24, 33, '#76d6ef', 1.12, boss=True, xp_reward=75),
+    EnemyKind(('奶鼠', 'Naimouse'), 'naimouse', 60, 40, 7, 9, 14, GOLD, 1.0,
+              xp_reward=18),
 )
 BOSS_KIND = 4
 SHARK_BOSS_KIND = 5
+NAIMOUSE_KIND = 6
+MILK_EGG_INTERVAL = 3.0
+MILK_EGG_HATCH_TIME = 4.0
+MILK_EGG_HP_RATIO = 0.4
+MILK_EGG_RADIUS = 12
 BOSS_WAVE = 4
 BOSS_PHASE_COUNT = 3
 BOSS_PHASE_SPEED_MULTIPLIERS = (1.0, 1.2, 1.35)
@@ -115,18 +123,18 @@ def standard_boss_hp(kind, wave, difficulty, encounter):
 
 WAVES = (
     (0, 0, 1, 0, 1, 0, 0, 1),
-    (0, 1, 2, 0, 1, 0, 2, 1, 0, 1, 2, 0, 3),
-    (1, 2, 0, 1, 2, 0, 1, 0, 2, 1, 0, 2, 0, 1, 2, 0, 3, 3),
-    (2, 1, 0, 1, 2, 0, 1, 2, 0, 1, 0, 2, 1, 2, 0, 1, 2, 0, 1, 2, 3, 3, 3),
-    (1, 2, 0, 1, 2, 0, 2, 1, 0, 2, 1, 0, 1, 2, 0, 2, 1, 2, 0, 1, 2, 0, 1, 2,
-     3, 3, 3, 3),
+    (0, 1, 2, 0, 1, 0, 2, 1, 0, 1, 2, NAIMOUSE_KIND, 3),
+    (1, 2, 0, 1, 2, 0, 1, 0, 2, 1, 0, 2, 0, 1, 2, NAIMOUSE_KIND, 3, 3),
+    (2, 1, 0, 1, 2, 0, 1, 2, 0, 1, NAIMOUSE_KIND, 2, 1, 2, 0, 1, 2, NAIMOUSE_KIND, 1, 2, 3, 3, 3),
+    (1, 2, 0, 1, 2, 0, 2, 1, 0, 2, 1, NAIMOUSE_KIND, 1, 2, 0, 2, 1, 2, 0, 1, 2,
+     NAIMOUSE_KIND, 1, 2, 3, 3, 3, 3),
 )
 
 # Hard mode continues for three more waves after its first boss encounter.
 HARD_WAVES = WAVES + (
-    (0, 1, 2, 0, 3, 1, 2, 0, 1, 2, 3, 0, 1, 2, 3, 3),
-    (1, 2, 0, 3, 1, 2, 0, 3, 1, 2, 0, 3, 1, 2, 3, 3, 3, 0, 1),
-    (2, 3, 1, 0, 2, 3, 1, 0, 2, 3, 1, 0, 2, 3, 1, 2, 3, 3, 3, 3, 0, 1),
+    (0, 1, 2, NAIMOUSE_KIND, 3, 1, 2, 0, 1, 2, 3, NAIMOUSE_KIND, 1, 2, 3, 3),
+    (1, 2, 0, 3, 1, 2, NAIMOUSE_KIND, 3, 1, 2, 0, 3, 1, 2, 3, 3, 3, NAIMOUSE_KIND, 1),
+    (2, 3, 1, 0, 2, 3, 1, NAIMOUSE_KIND, 2, 3, 1, 0, 2, 3, 1, 2, 3, 3, 3, 3, NAIMOUSE_KIND, 1),
 )
 
 # Longer gaps make each wave last longer and leave more time to react.
@@ -157,7 +165,7 @@ DEFENSES = (
                 (2, 0), 0, 0, 0.0, MUTED, 'wall', 'wall', durability=88),
     DefenseKind(('成功湖', 'Cheng Kung Lake'), ('淹沒單一敵人，冷卻較久', 'Drowns one enemy; long cooldown'),
                 (5, 2), 66, 0, 6.5, BLUE, 'lake', 'trap'),
-    DefenseKind(('牛排', 'Steak'), ('範圍吠叫攻擊並擊退敵人', 'Barks to damage and knock back nearby enemies'),
+    DefenseKind(('牛排', 'Steak'), ('範圍吠叫攻擊並擊退敵人', 'Area damage and knockback'),
                 (6, 2), 140, 15, 2.0, GOLD, 'dog', 'dog'),
     DefenseKind(('奶蛋發射器', 'Egg launcher'), ('遠程蛋彈，可波及附近敵人', 'Long-range egg with splash damage'),
                 (8, 4), 200, 34, 1.25, PURPLE, 'egg_launcher', 'egg', splash_radius=38),

@@ -234,8 +234,11 @@ class CombatEffects:
             self.demolish(origin, effect.radius, progress)
         elif style in ('bear', 'small_bear'):
             self.enemy_slash(style, point, aim, progress)
-        elif style == 'nailong':
+        elif style in ('nailong', 'naimouse'):
             self.bite(point, aim, progress)
+        elif style == 'shell_break':
+            self.sparks(origin, progress, SCARLET, 27, count=9, turn=0.35)
+            self.sparks(origin, progress, GOLD, 17, count=5)
         elif style == 'shark_bite':
             self.bite(point, aim, progress, AQUA)
         elif style == 'wave_hit':

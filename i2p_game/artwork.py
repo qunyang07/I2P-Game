@@ -20,6 +20,8 @@ ARTWORK_FILES = {
     "small_bear": NEW_IMAGE_DIR / "small_bear.png",
     "niulai": NEW_IMAGE_DIR / "Niulai.png",
     "nailong": NEW_IMAGE_DIR / "nailong.png",
+    "naimouse": NEW_IMAGE_DIR / "naimouse.png",
+    "milk_egg": NEW_IMAGE_DIR / "naiEgg.png",
     "boss": NEW_IMAGE_DIR / "TungtungtungSahur.png",
     "shark": NEW_IMAGE_DIR / "Tralalero Tralala.png",
     "shark_dash_wake": NEW_IMAGE_DIR / "shark-dash-wake.png",
@@ -47,6 +49,8 @@ SPRITE_SIZES = {
     "small_bear": (42, 56),
     "niulai": (56, 56),
     "nailong": (36, 48),
+    "naimouse": (38, 52),
+    "milk_egg": (26, 32),
     "boss": (104, 140),
     "shark": (125, 100),
     "shark_dash_wake": (162, 45),
@@ -79,4 +83,10 @@ SPRITE_CROP_ALPHA = {
 # Source boxes trim transparent margins consistently in both renderers.
 SPRITE_SOURCE_BOXES = {
     "lake": (100, 74, 1461, 896),
+    "naimouse": (88, 31, 366, 413),
+    "giant_naimouse": (88, 31, 366, 413),
+    "milk_egg": (279, 264, 923, 1076),
 }
+
+# Tint only the hostile egg, leaving launcher and orbiting eggs unchanged.
+MILK_EGG_TINT = (255, 65, 115)

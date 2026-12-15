@@ -12,7 +12,7 @@ from struct import pack
 from unicodedata import east_asian_width
 from zlib import compress, crc32
 from .artwork import (
-    ARTWORK_FILES, ASSET_DIR, SPRITE_CROP_ALPHA, SPRITE_SIZES, SPRITE_SOURCE_BOXES,
+    ARTWORK_FILES, ASSET_DIR, MILK_EGG_TINT, SPRITE_CROP_ALPHA, SPRITE_SIZES, SPRITE_SOURCE_BOXES,
 )
 from .boss_club import club_position, rotate_pixels, snap_angle, split_club
 from . import defender_walk
@@ -564,6 +564,8 @@ class PygameCanvas:
             content = self.pg.transform.smoothscale(
                 source, (content_width, content_height)
             )
+            if name == 'milk_egg':
+                content.fill(MILK_EGG_TINT, special_flags=self.pg.BLEND_RGB_MULT)
             frame = self.pg.Surface(
                 (target_width, target_height), self.pg.SRCALPHA
             )
@@ -1106,6 +1108,12 @@ class TkCanvas:
                 art = self._fit_cropped_photo(art, SPRITE_SOURCE_BOXES[name], size)
             elif (art.width(), art.height()) != size:
                 art = self._resize_photo(art, *size)
+            if name == 'milk_egg':
+                for y in range(art.height()):
+                    for x in range(art.width()):
+                        if not art.transparency_get(x, y):
+                            rgb = tuple(c * tint // 255 for c, tint in zip(art.get(x, y), MILK_EGG_TINT))
+                            art.put('#%02x%02x%02x' % rgb, (x, y))
             self.art[name] = art
         self.portrait_cache = {}
         self.ghost_art = {}

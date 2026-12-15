@@ -2,7 +2,7 @@
 
 from math import cos, isqrt, pi, sin, tau
 
-from .config import BASE, BOSS_KIND, ENEMY_KINDS, SHARK_BOSS_KIND
+from .config import BASE, BOSS_KIND, ENEMY_KINDS, NAIMOUSE_KIND, SHARK_BOSS_KIND
 
 
 WORLD_WIDTH, WORLD_HEIGHT = 1312, 912
@@ -65,9 +65,12 @@ def make_wave(index, rng):
     """Build just this wave. Later encounters interleave bosses and regulars."""
     number = index + 1
     size = 8 + index + isqrt(15 * index)
-    weights = (55, 30, min(28, index * 5), min(26, max(0, index - 1) * 5))
-    regulars = rng.choices(range(4), weights=weights, k=size)
+    weights = (55, 30, min(28, index * 5), min(26, max(0, index - 1) * 5),
+               min(10, index * 2))
+    regulars = rng.choices((0, 1, 2, 3, NAIMOUSE_KIND), weights=weights, k=size)
     regulars[:2] = [0, 1]
+    if number == 2:
+        regulars[2] = NAIMOUSE_KIND
     rng.shuffle(regulars)
     if number % BOSS_INTERVAL:
         return regulars
