@@ -778,10 +778,16 @@ class Interface:
         self.encyclopedia_focus_category = self.encyclopedia_category
         self.focused_button_index = self.encyclopedia_focus_category
 
-    def ask_to_quit(self):
-        self.exit_confirmation = True
+    def begin_confirmation(self):
+        # A key held before the dialog opened must not select Confirm.
+        self.focus_hold_elapsed.clear()
+        self.focus_repeat_elapsed.clear()
         self.focused_button_index = 0
         self.buttons.clear()
+
+    def ask_to_quit(self):
+        self.exit_confirmation = True
+        self.begin_confirmation()
 
     def cancel_quit(self):
         self.exit_confirmation = False
@@ -808,8 +814,7 @@ class Interface:
             game.message('請先選擇已建造的設施', 'Select a built defense first', error=True)
             return
         self.demolition_request = index, tower
-        self.focused_button_index = 0
-        self.buttons.clear()
+        self.begin_confirmation()
 
     def cancel_demolition(self):
         self.demolition_request = None
