@@ -840,7 +840,8 @@ class Interface:
         self.release_pointer()
         if self.demolition_request is not None:
             self.cancel_demolition()
-        if self.game.phase in ('combat', 'prepare'):
+        # The developer panel already suspends play and must survive focus changes.
+        if not self.developer_open and self.game.phase in ('combat', 'prepare'):
             self.before_pause = self.game.phase
             self.game.phase = 'pause'
             self.focus_paused = True
