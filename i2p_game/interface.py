@@ -863,7 +863,7 @@ class Interface:
         if editing_name:
             self.handle_score_key(key)
             return
-        if key == 'f3' and self.game.phase in ('combat', 'prepare', 'upgrade'):
+        if key == 'f3' and not self.confirmation_open and self.game.phase in ('combat', 'prepare', 'upgrade'):
             self.set_developer_open(not self.developer_open)
             return
         if self.tutorial_input_locked and key != 'escape':
