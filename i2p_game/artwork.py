@@ -8,12 +8,14 @@ from .endless import GIANT_SIZE
 ASSET_DIR = Path(__file__).resolve().parent.parent / "assets"
 NEW_IMAGE_DIR = ASSET_DIR / "images(new)"
 
+# Full-screen menu art is separate from the sprites rebuilt for each world zoom.
+TITLE_BACKGROUND = NEW_IMAGE_DIR / "title_sunset.png"
+
 # All runtime artwork is kept together in assets/images(new).
 ARTWORK_FILES = {
     "field1": NEW_IMAGE_DIR / "field1_bg.png",
     "field2": NEW_IMAGE_DIR / "field2_bg.png",
     "auditorium_logo": NEW_IMAGE_DIR / "auditorium_pixel.png",
-    "auditorium_title": NEW_IMAGE_DIR / "auditorium.jpg",
     "defender": NEW_IMAGE_DIR / "NaiFrog.png",
     "small_frog": NEW_IMAGE_DIR / "NaiFrog.png",
     "bear": NEW_IMAGE_DIR / "Bear.png",
@@ -42,7 +44,6 @@ SPRITE_SIZES = {
     "field1": (810, 553),
     "field2": (810, 553),
     "auditorium_logo": (126, 84),
-    "auditorium_title": (240, 132),
     "defender": (42, 84),
     "small_frog": (20, 39),
     "bear": (42, 61),

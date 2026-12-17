@@ -4,12 +4,41 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from i2p_game.artwork import TITLE_BACKGROUND
 from i2p_game.interface import Interface
 from i2p_game.leaderboard import (
     LEADERBOARD_LIMIT, SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable,
 )
+
+
+class TitleBackgroundTests(unittest.TestCase):
+    def test_title_keeps_sunset_background(self):
+        self.assertEqual(TITLE_BACKGROUND.name, 'title_sunset.png')
+        self.assertTrue(TITLE_BACKGROUND.is_file())
+        ui = Interface(Mock(chinese=True))
+        ui.draw()
+        buttons = [(button.bounds, button.action) for button in ui.buttons]
+        ui.canvas.title_background.assert_called_once_with()
+        ui.canvas.title_background.reset_mock()
+        ui.tick(12)
+        ui.draw()
+        ui.canvas.title_background.assert_called_once_with()
+        self.assertEqual([(button.bounds, button.action) for button in ui.buttons], buttons)
+
+    def test_difficulty_selection_and_return_keep_title_background(self):
+        ui = Interface(Mock(chinese=False))
+        ui.choose_difficulty()
+        ui.draw()
+        ui.canvas.title_background.assert_called_once_with()
+        self.assertEqual([b.action for b in ui.buttons],
+                         [ui.start, ui.start_hard, ui.back_to_mode_selection])
+        ui.canvas.title_background.reset_mock()
+        ui.start()
+        ui.title()
+        ui.draw()
+        ui.canvas.title_background.assert_called_once_with()
 
 
 class PauseNavigationTests(unittest.TestCase):

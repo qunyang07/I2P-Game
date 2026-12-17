@@ -13,6 +13,7 @@ from unicodedata import east_asian_width
 from zlib import compress, crc32
 from .artwork import (
     ARTWORK_FILES, ASSET_DIR, MILK_EGG_TINT, SPRITE_CROP_ALPHA, SPRITE_SIZES, SPRITE_SOURCE_BOXES,
+    TITLE_BACKGROUND,
 )
 from .boss_club import club_position, rotate_pixels, snap_angle, split_club
 from . import defender_walk
@@ -28,6 +29,21 @@ RANGE_EDGE_ALPHA = 183
 RANGE_CACHE_PIXELS = 6_000_000
 PYGAME_RANGE_CACHE_PIXELS = 16_000_000
 ZOOM_SPRITE_SCALE = 1.5
+
+
+@lru_cache(maxsize=1)
+def _title_source():
+    import pygame
+    image = pygame.image.load(str(TITLE_BACKGROUND))
+    surface = pygame.Surface(image.get_size(), depth=32)
+    surface.blit(image, (0, 0))
+    return surface
+
+
+@lru_cache(maxsize=1)
+def _title_frame(size):
+    import pygame
+    return pygame.transform.smoothscale(_title_source(), size)
 
 
 def _range_layers(radius, feather):
@@ -266,6 +282,10 @@ class PygameCanvas:
     def present(self):
         """Downsample the frame into the display without smoothscale's memory growth."""
         self.pg.transform.scale(self.screen, self.display.get_size(), self.display)
+
+    def title_background(self):
+        frame = _title_frame(self.display.get_size())
+        self.pg.transform.scale(frame, self.screen.get_size(), self.screen)
 
     def _offscreen_renderer(self, scale):
         renderer = copy(self)
@@ -1084,6 +1104,7 @@ class TkCanvas:
         from tkinter import PhotoImage
 
         self.canvas = canvas
+        self._title_photo = None
         self.art = {}
         self._damage_images = []
         self.range_art = {}
@@ -1099,7 +1120,6 @@ class TkCanvas:
         self.effect_frame_images = []
         # Tk's built-in photo reader needs the bundled PNG versions.
         paths = dict(ARTWORK_FILES)
-        paths['auditorium_title'] = paths['auditorium_title'].with_name('auditorium_title.png')
         paths['wall'] = ASSET_DIR / 'images' / 'Wall_sprite.png'
         for name, path in paths.items():
             art = PhotoImage(master=canvas, file=str(path))
@@ -1155,6 +1175,16 @@ class TkCanvas:
 
     def image(self, name, x, y):
         self.canvas.create_image(x, y, image=self.art[name], anchor='nw')
+
+    def title_background(self):
+        import pygame
+        from tkinter import PhotoImage
+
+        if self._title_photo is None:
+            frame = _title_frame((WIDTH, HEIGHT))
+            data = f'P6\n{WIDTH} {HEIGHT}\n255\n'.encode() + pygame.image.tobytes(frame, 'RGB')
+            self._title_photo = PhotoImage(master=self.canvas, data=data, format='PPM')
+        self.canvas.create_image(0, 0, image=self._title_photo, anchor='nw')
 
     def effect_image(self, name, x, y, width, height, *, angle=0, opacity=1.0):
         size = max(4, round(width / 4) * 4), max(4, round(height / 4) * 4)

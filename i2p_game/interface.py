@@ -2124,41 +2124,37 @@ class Interface:
         self.pixel_frame((x, y, width, height), PANEL, step=8, rim=4)
 
     def draw_title(self):
-        # Subtle pixel scenery leaves the menu labels easy to read.
-        for row in range(0, HEIGHT, 32):
-            for column in range(0, WIDTH, 32):
-                if (row // 32 + column // 32) % 2 == 0:
-                    self.canvas.rect(column, row, 32, 32, '#101e2b')
-        self.pixel_box((302, 165, 548, 377), '#294555', 10)
-        self.overlay(308, 171, 536, 365)
-        self.label(576, 195, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 15, BLUE, 'center')
-        self.pixel_frame((451, 207, 250, 142), FRAME_INSET)
-        self.canvas.image('auditorium_title', 456, 212)
-        self.label(576, 376, '大禮堂防衛戰', 'Auditorium Defense', 42, TEXT, 'center')
+        self.canvas.title_background()
+        # Keep the lit entrance and the characters at the sides of the lawn visible.
+        self.overlay(350, 242, 452, 202)
+        self.label(576, 264, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 15, BLUE, 'center')
+        self.label(578, 300, '大禮堂防衛戰', 'Auditorium Defense', 42, '#31556c', 'center')
+        self.label(576, 297, '大禮堂防衛戰', 'Auditorium Defense', 42, TEXT, 'center')
         if self.choosing_difficulty:
-            self.label(576, 413, '普通五波，困難八波並迎戰兩次 Boss。',
+            self.label(576, 331, '普通五波，困難八波並迎戰兩次 Boss。',
                        'Normal: 5 waves. Hard: 8 waves and two boss fights.',
                        16, MUTED, 'center')
-            self.button(350, 438, 202, 48, ('普通', 'Normal'), self.start, BLUE, True)
-            self.button(600, 438, 202, 48, ('困難', 'Hard'), self.start_hard, RED, True)
-            self.button(499, 494, 154, 32, ('Esc  返回', 'Esc  Back'),
+            self.button(364, 349, 206, 44, ('普通', 'Normal'), self.start, BLUE, True)
+            self.button(582, 349, 206, 44, ('困難', 'Hard'), self.start_hard, RED, True)
+            self.button(499, 401, 154, 32, ('Esc  返回', 'Esc  Back'),
                         self.back_to_mode_selection, size=12)
             return
-        self.label(576, 413, '選擇遊戲模式', 'Select a game mode', 16, MUTED, 'center')
-        self.button(350, 438, 202, 48, ('一般模式', 'Standard mode'),
+        self.label(576, 331, '選擇遊戲模式', 'Select a game mode', 16, MUTED, 'center')
+        self.button(364, 349, 206, 44, ('一般模式', 'Standard mode'),
                     self.choose_difficulty, BLUE, True)
-        self.button(600, 438, 202, 48, ('無限模式', 'Endless mode'),
+        self.button(582, 349, 206, 44, ('無限模式', 'Endless mode'),
                     self.start_endless, RED, True)
-        self.button(326, 494, 116, 32, ('操作說明', 'Controls'), self.help,
+        self.button(364, 401, 100, 32, ('操作說明', 'Controls'), self.help,
                     size=13, hotkey='H')
-        self.button(454, 494, 116, 32, ('手把手教學', 'Guided tutorial'),
+        self.button(470, 401, 114, 32, ('手把手教學', 'Guided tutorial'),
                     self.start_tutorial, GREEN, size=13)
-        self.button(582, 494, 116, 32, ('圖鑑', 'Encyclopedia'),
+        self.button(590, 401, 96, 32, ('圖鑑', 'Encyclopedia'),
                     self.open_encyclopedia, BLUE, size=13)
-        self.button(710, 494, 116, 32, ('排行榜', 'Leaderboard'),
+        self.button(692, 401, 96, 32, ('排行榜', 'Leaderboard'),
                     self.open_leaderboard, GOLD, size=13)
-        self.poweroff_button(796, 178, 36, 36)
-        self.label(576, 572, 'WASD 移動  ·  Space 近戰  ·  Esc 暫停',
+        self.poweroff_button(756, 251, 34, 34)
+        self.pixel_frame((408, 461, 336, 32), FRAME_INK, step=4)
+        self.label(576, 477, 'WASD 移動  ·  Space 近戰  ·  Esc 暫停',
                    'WASD Move  ·  Space Melee  ·  Esc Pause', 15, MUTED, 'center')
 
     def draw_help(self):
