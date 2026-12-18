@@ -167,10 +167,11 @@ def run_pygame(pygame, *, chinese=True):
                     interface.score_text_input(event.text)
                 elif event.type == pygame.TEXTEDITING and window_focused:
                     interface.score_text_editing(event.text)
-                elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                elif (event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3)
                       and window_focused):
                     scale = interface.canvas.display_scale()
-                    interface.click(event.pos[0] / scale, event.pos[1] / scale)
+                    interface.click(event.pos[0] / scale, event.pos[1] / scale,
+                                    right=event.button == 3)
                 elif event.type == pygame.MOUSEWHEEL and window_focused:
                     interface.scroll_endless_zoom(event.y)
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
@@ -260,6 +261,7 @@ def run_tkinter(*, chinese=True):
     root.bind('<FocusOut>', lambda event: interface.focus_lost())
     root.bind('<FocusIn>', lambda event: interface.focus_gained())
     widget.bind('<Button-1>', lambda event: interface.click(event.x, event.y))
+    widget.bind('<Button-3>', lambda event: interface.click(event.x, event.y, right=True))
     widget.bind('<ButtonRelease-1>', lambda event: interface.release_pointer())
     widget.bind('<Motion>', lambda event: setattr(interface, 'pointer', (event.x, event.y)))
     widget.bind('<Leave>', lambda event: setattr(interface, 'pointer', (-1, -1)))

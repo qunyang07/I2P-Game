@@ -436,17 +436,27 @@ class Game:
             gap = hypot(dx, dy)
             if gap > self.player_melee_range + enemy.radius:
                 continue
-            self.show_damage_number(
-                enemy.x, enemy.y, min(enemy.hp, damage)
-            )
+            self.damage_enemy(enemy, damage, origin, melee=True)
             self.add_attack_effect('sweep_hit', origin, (enemy.x, enemy.y), duration=0.22)
-            enemy.hp -= damage
             hit_count += 1
         if hit_count:
             self.message('近戰命中敵人', 'Melee strike hit')
             if self.tutorial_active:
                 self.tutorial_hit = True
         return True
+
+    def damage_enemy(self, enemy, damage, origin, *, melee=False):
+        if enemy.hp <= 0 or damage <= 0:
+            return
+        self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, damage))
+        enemy.hp -= damage
+        # Let a volley share one flash so sustained fire can't wash out the sprite.
+        if enemy.hit_pose is None or melee:
+            weight = 0.4 if ENEMY_KINDS[enemy.kind].boss else 0.65 if enemy.giant else 1.0
+            enemy.hit_pose = self.pose_toward(
+                origin, (enemy.x, enemy.y), (6 if melee else 3.5) * weight,
+                lift=(2 if melee else 1) * weight, duration=0.18,
+            )
 
     def add_attack_effect(self, style, origin, target=None, *, radius=0, duration=0.26):
         self.attack_effects.append(AttackEffect(style, origin, target, radius, duration))
@@ -458,6 +468,11 @@ class Game:
         return AttackPose(dx / length * travel, dy / length * travel, lift, duration)
 
     def update_attack_animation(self, dt):
+        for enemy in self.enemies:
+            if enemy.hit_pose is not None:
+                enemy.hit_pose.age += dt
+                if enemy.hit_pose.age >= enemy.hit_pose.duration:
+                    enemy.hit_pose = None
         for effect in self.attack_effects:
             effect.age += dt
         self.attack_effects = [effect for effect in self.attack_effects
@@ -562,10 +577,9 @@ class Game:
             reach = PLAYER_ORBIT_EGG_RADIUS + enemy.radius
             for egg_x, egg_y in eggs:
                 if distance(enemy.x, enemy.y, egg_x, egg_y) <= reach:
-                    self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, damage))
+                    self.damage_enemy(enemy, damage, (egg_x, egg_y))
                     self.add_attack_effect('defender_hit', (egg_x, egg_y),
                                            (enemy.x, enemy.y), duration=0.19)
-                    enemy.hp -= damage
                     enemy.player_egg_wait = PLAYER_ORBIT_HIT_INTERVAL
                     break
 
@@ -1238,10 +1252,7 @@ class Game:
                 tower.attack_pose = AttackPose(lift=7, duration=0.25)
                 for enemy in targets:
                     impact = (enemy.x, enemy.y)
-                    self.show_damage_number(
-                        enemy.x, enemy.y, min(enemy.hp, damage)
-                    )
-                    enemy.hp -= damage
+                    self.damage_enemy(enemy, damage, pad)
                     if enemy.is_milk_egg or enemy.control_count >= MAX_CONTROLS_PER_ENEMY:
                         self.add_attack_effect('bark_hit', impact, impact, duration=0.27)
                         continue
@@ -1330,13 +1341,9 @@ class Game:
             if defense.mode == 'trap':
                 if ENEMY_KINDS[target.kind].boss:
                     damage = 180 if level == 1 else 240 if level == 2 else 320
-                    self.show_damage_number(
-                        target.x, target.y, min(target.hp, damage)
-                    )
-                    target.hp -= damage
                 else:
-                    self.show_damage_number(target.x, target.y, target.hp)
-                    target.hp = 0
+                    damage = target.hp
+                self.damage_enemy(target, damage, pad)
                 if endless_mode and level >= PERK_LEVEL:
                     self.lake_frogs.append(LakeFrog(*pad, damage=22 + 3 * (level - PERK_LEVEL)))
                 tower.wait = cooldown
@@ -1348,8 +1355,7 @@ class Game:
                 continue
 
             damage = tower_damage(defense.damage, level, endless_mode)
-            self.show_damage_number(target.x, target.y, min(target.hp, damage))
-            target.hp -= damage
+            self.damage_enemy(target, damage, pad)
             self.add_attack_effect('defender_hit', pad, (target.x, target.y))
             tower.wait = cooldown
             tower.wait_total = tower.wait
@@ -1380,8 +1386,7 @@ class Game:
         for enemy in self.enemies:
             reach = LAKE_FROG_BLAST_RADIUS + enemy.radius
             if enemy.hp > 0 and distance(frog.x, frog.y, enemy.x, enemy.y) <= reach:
-                self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, frog.damage))
-                enemy.hp -= frog.damage
+                self.damage_enemy(enemy, frog.damage, (frog.x, frog.y))
         self.add_attack_effect('splash', (frog.x, frog.y),
                                radius=LAKE_FROG_BLAST_RADIUS, duration=0.44)
 
@@ -1483,21 +1488,13 @@ class Game:
                 if first_hit is not None:
                     impact_x, impact_y = point_at(first_hit_t)
                     self.projectile_impact(projectile, (impact_x, impact_y), cue_origin)
-                    self.show_damage_number(
-                        first_hit.x, first_hit.y,
-                        min(first_hit.hp, projectile.damage),
-                    )
-                    first_hit.hp -= projectile.damage
+                    self.damage_enemy(first_hit, projectile.damage, cue_origin)
                     if projectile.splash_radius:
                         for enemy in self.enemies:
                             if enemy is not first_hit and enemy.hp > 0 and distance(
                                 enemy.x, enemy.y, impact_x, impact_y
                             ) <= projectile.splash_radius:
-                                self.show_damage_number(
-                                    enemy.x, enemy.y,
-                                    min(enemy.hp, projectile.splash_damage),
-                                )
-                                enemy.hp -= projectile.splash_damage
+                                self.damage_enemy(enemy, projectile.splash_damage, (impact_x, impact_y))
                     continue
 
             projectile.x, projectile.y = end_x, end_y
@@ -1570,6 +1567,9 @@ class Game:
                 survivors.append(enemy)
                 continue
             self.kills += 1
+            if not enemy.giant:  # Giants and eggs already have their own break effects.
+                self.add_attack_effect('defeat', (enemy.x, enemy.y - enemy.radius),
+                                       radius=enemy.radius + 14, duration=0.30)
             xp_gain = ENEMY_KINDS[enemy.kind].xp_reward
             hard = self.difficulty == 'hard'
             if hard:

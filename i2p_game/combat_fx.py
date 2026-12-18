@@ -28,6 +28,16 @@ def posed_position(x, y, pose):
     )
 
 
+def hit_feedback(pose):
+    """Return a short recoil, a small rebound and a stepped white flash."""
+    if pose is None:
+        return 0, 0, 0
+    t = min(1.0, pose.age / pose.duration)
+    kick = (1 - t) ** 2 * cos(1.5 * pi * t)
+    white = 218 if t < 0.30 else 112 if t < 0.55 else 48 if t < 0.75 else 0
+    return pose.dx * kick, pose.dy * kick - pose.lift * sin(pi * t), white
+
+
 def heading(origin, target):
     dx, dy = target[0] - origin[0], target[1] - origin[1]
     length = hypot(dx, dy)
@@ -63,6 +73,32 @@ class CombatEffects:
             center = shift(point, direction, distance)
             self.diamond(center, direction, 2 + 4 * (1 - progress), 1.5,
                          color, outline=dark if progress < 0.55 else None)
+
+    def impact(self, point, aim, progress, palette, size):
+        # A fast, asymmetric glint across the strike, followed by flying sparks.
+        dark, mid, light = palette
+        spread = 1 - 0.82 * (1 - progress) ** 2
+        self.sparks(point, spread, palette, size * 1.65, turn=0.36)
+        if progress < 0.55:
+            span = size * (1 - progress / 0.55)
+            for scale, color, edge in ((span, mid, dark), (span * 0.72, light, None)):
+                self.canvas.polygon([
+                    shift(point, aim, dx * scale, dy * scale)
+                    for dx, dy in ((1, 0), (0.2, 0.14), (0, 0.65), (-0.16, 0.16),
+                                   (-0.78, 0), (-0.16, -0.16), (0, -0.65), (0.2, -0.14))
+                ], color, outline=edge)
+
+    def defeat(self, point, radius, progress):
+        # Little warm pixels arc away from the body even on a one-hit kill.
+        x, y = point
+        for index in range(7):
+            angle = tau * index / 7 + 0.25
+            spread = radius * (0.2 + 0.8 * progress) * (1 if index % 2 else 0.7)
+            px = x + cos(angle) * spread
+            py = y + sin(angle) * spread * 0.65 - radius * progress * (1 - progress) * 1.8
+            size = max(1, round((5 + index % 3) * (1 - progress)))
+            self.canvas.rect(px - size / 2, py - size / 2, size, size,
+                             GOLD[2 if progress < 0.45 else 1], outline=GOLD[0] if size > 3 else None)
 
     def ring(self, point, radius, color, *, height=0.68, turn=0.0, gap=0.10, width=2):
         if radius < 2:
@@ -214,6 +250,8 @@ class CombatEffects:
         aim = heading(origin, point)
         if style == 'sweep':
             self.sweep(origin, effect.radius, progress)
+        elif style == 'defeat':
+            self.defeat(origin, effect.radius, progress)
         elif style == 'giant_split':
             self.sparks(origin, progress, GOLD, effect.radius, count=10, turn=0.15)
             self.sparks(origin, progress, CORAL, effect.radius * 0.7, count=6, turn=0.5)
@@ -276,12 +314,14 @@ class CombatEffects:
         elif style == 'egg_hit':
             self.sparks(point, progress, VIOLET, max(24, effect.radius + 4), count=10)
             self.sparks(point, progress, STONE, 22, count=5, turn=0.32)
-        elif style in ('sweep_hit', 'defender_hit', 'niulai', 'niulai_hit', 'fissure_hit'):
-            palette = (GOLD if style == 'sweep_hit' else BLUE if style == 'defender_hit'
-                       else SCARLET)
+        elif style == 'sweep_hit':
+            self.impact((point[0], point[1] - 7), aim, progress, GOLD, 21)
+        elif style == 'defender_hit':
+            self.impact(point, aim, progress, BLUE, 15)
+        elif style in ('niulai', 'niulai_hit', 'fissure_hit'):
             self.diamond(point, aim, 12 * (1 - progress) + 2, 4 * (1 - progress),
-                         palette[2] if progress < 0.45 else palette[1], outline=palette[0])
-            self.sparks(point, progress, palette, 25, turn=0.36)
+                         SCARLET[2] if progress < 0.45 else SCARLET[1], outline=SCARLET[0])
+            self.sparks(point, progress, SCARLET, 25, turn=0.36)
 
     def projectile(self, projectile):
         point = projectile.x, projectile.y

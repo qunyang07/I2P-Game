@@ -38,7 +38,7 @@ Scores are stored locally in your home directory under `.i2p_game/leaderboard.sq
 | Action | Input |
 | --- | --- |
 | Move | WASD |
-| Melee attack | Space in either mode, or left-click the battlefield in Standard |
+| Melee attack | Press Space or right-click the battlefield in either mode. Left-click also works in Standard. |
 | Ranged attack | Automatic in Standard. Aim with the cursor and click or hold the left mouse button in Endless. |
 | Zoom between follow view and full map | Mouse wheel in Endless. Scroll up to zoom in and down to zoom out. |
 | Select a build site during preparation | Click a site, press Left or Right, or press P to cycle |

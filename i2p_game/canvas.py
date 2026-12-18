@@ -147,6 +147,15 @@ def _actor_mask(pygame, sprite):
     return pygame.mask.from_surface(sprite, 0)
 
 
+@lru_cache(maxsize=64)
+def _hit_sprite(pygame, art, flash):
+    """Mix the current animation frame towards white, preserving its alpha."""
+    result = art.copy()
+    result.fill((255 - flash,) * 3, special_flags=pygame.BLEND_RGB_MULT)
+    result.fill((flash,) * 3, special_flags=pygame.BLEND_RGB_ADD)
+    return result
+
+
 @lru_cache(maxsize=48)
 def _ghost_sprite(pygame, art, size):
     ghost = pygame.transform.scale(art, size)
@@ -649,7 +658,7 @@ class PygameCanvas:
             (int(x * self.scale), int(y * self.scale)),
         )
 
-    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False):
+    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False, flash=0):
         art = self.art[name]
         if facing_right:
             if name not in self.flipped_sprite_art:
@@ -658,7 +667,7 @@ class PygameCanvas:
         width, height = art.get_size()
         top = foot_y - height / self.scale
         position = int((x - width / self.scale / 2) * self.scale), int(top * self.scale)
-        self._blit_actor(art, position, slot_owner)
+        self._blit_actor(art, position, slot_owner, flash=flash)
         return foot_y - self.art_content_heights[name]
 
     def ghost_sprite(self, name, x, foot_y, zoom):
@@ -668,7 +677,9 @@ class PygameCanvas:
         position = int(x * self.scale - size[0] / 2), int(foot_y * self.scale - size[1])
         self.screen.blit(ghost, position)
 
-    def _blit_actor(self, sprite, position, owner=None):
+    def _blit_actor(self, sprite, position, owner=None, *, flash=0):
+        if flash:
+            sprite = _hit_sprite(self.pg, sprite, flash)
         self.screen.blit(sprite, position)
         if self.slot_occluders is not None:
             self.slot_occluders.append((sprite, position, owner))
@@ -721,9 +732,9 @@ class PygameCanvas:
         position = round(x * display_scale) * RENDER_SCALE, round(y * display_scale) * RENDER_SCALE
         self.screen.blit(self.pg.transform.scale(art, target_size), position)
 
-    def boss_sprite(self, x, foot_y, frame, facing_right, club_angle: float | None = None):
+    def boss_sprite(self, x, foot_y, frame, facing_right, club_angle: float | None = None, *, flash=0):
         if club_angle is not None:
-            self._swinging_boss(x, foot_y, facing_right, club_angle)
+            self._swinging_boss(x, foot_y, facing_right, club_angle, flash)
             return foot_y - self.art_content_heights['boss']
         source = self.art['boss']
         width, height = source.get_size()
@@ -745,10 +756,10 @@ class PygameCanvas:
         foot_y -= lift
         self._blit_actor(self.boss_walk_art[key], (
             int(x * self.scale - width / 2), int(foot_y * self.scale - height),
-        ))
+        ), flash=flash)
         return foot_y - self.art_content_heights['boss']
 
-    def _swinging_boss(self, x, foot_y, facing_right, angle):
+    def _swinging_boss(self, x, foot_y, facing_right, angle, flash):
         source = self.art['boss']
         width, height = source.get_size()
         if self.boss_club_parts is None:
@@ -775,8 +786,8 @@ class PygameCanvas:
         art, dx, dy = self.boss_club_art[key]
         left = int(x * self.scale - width / 2)
         top = int(foot_y * self.scale - height)
-        self._blit_actor(bodies[int(facing_right)], (left, top))
-        self._blit_actor(art, (left + dx, top + dy))
+        self._blit_actor(bodies[int(facing_right)], (left, top), flash=flash)
+        self._blit_actor(art, (left + dx, top + dy), flash=flash)
 
     def rect(self, x, y, width, height, color, outline=None, line_width=1):
         scale = self.scale
@@ -1299,14 +1310,30 @@ class TkCanvas:
         from tkinter import PhotoImage
         return PhotoImage(master=self.canvas, width=width, height=height)
 
-    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False):
+    @lru_cache(maxsize=64)
+    def _hit_photo(self, art, flash):
+        import pygame
+        from tkinter import PhotoImage
+
+        pixels = art.tk.call(str(art), 'data', '-format', 'png')
+        frame = pygame.image.load(BytesIO(pixels), 'sprite.png')
+        with BytesIO() as data:
+            pygame.image.save(_hit_sprite(pygame, frame, flash), data, 'hit.png')
+            return PhotoImage(master=self.canvas, data=data.getvalue(), format='png')
+
+    def _draw_actor(self, art, x, y, flash):
+        if flash:
+            art = self._hit_photo(art, flash)
+        self.canvas.create_image(x, y, image=art, anchor='nw')
+
+    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False, flash=0):
         art = self.art[name]
         if facing_right:
             if name not in self.flipped_sprite_art:
                 self.flipped_sprite_art[name] = art.subsample(-1, 1)
             art = self.flipped_sprite_art[name]
         top = foot_y - art.height()
-        self.canvas.create_image(x - art.width() / 2, top, image=art, anchor='nw')
+        self._draw_actor(art, x - art.width() / 2, top, flash)
         return top
 
     def ghost_sprite(self, name, x, foot_y, zoom):
@@ -1354,9 +1381,9 @@ class TkCanvas:
             self.boss_bounds = (left, top, right - left, bottom - top)
         return self.boss_bounds
 
-    def boss_sprite(self, x, foot_y, frame, facing_right, club_angle: float | None = None):
+    def boss_sprite(self, x, foot_y, frame, facing_right, club_angle: float | None = None, *, flash=0):
         if club_angle is not None:
-            return self._swinging_boss(x, foot_y, facing_right, club_angle)
+            return self._swinging_boss(x, foot_y, facing_right, club_angle, flash)
         source = self.art['boss']
         width, height = source.width(), source.height()
         key = frame, facing_right
@@ -1378,10 +1405,10 @@ class TkCanvas:
         sway, lift = motion(frame) if frame is not None else (0, 0)
         x += -sway if facing_right else sway
         top = foot_y - lift - height
-        self.canvas.create_image(x - width / 2, top, image=self.boss_walk_art[key], anchor='nw')
+        self._draw_actor(self.boss_walk_art[key], x - width / 2, top, flash)
         return top
 
-    def _swinging_boss(self, x, foot_y, facing_right, angle):
+    def _swinging_boss(self, x, foot_y, facing_right, angle, flash):
         source = self.art['boss']
         width, height = source.width(), source.height()
         if self.boss_club_parts is None:
@@ -1426,8 +1453,8 @@ class TkCanvas:
             self.boss_club_art[key] = art, dx, dy
         art, dx, dy = self.boss_club_art[key]
         left, top = x - width / 2, foot_y - height
-        self.canvas.create_image(left, top, image=bodies[int(facing_right)], anchor='nw')
-        self.canvas.create_image(left + dx, top + dy, image=art, anchor='nw')
+        self._draw_actor(bodies[int(facing_right)], left, top, flash)
+        self._draw_actor(art, left + dx, top + dy, flash)
         return top
 
     def rect(self, x, y, width, height, color, outline=None, line_width=1):

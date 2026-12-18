@@ -9,7 +9,7 @@ from . import endless
 from .boss_fx import draw_crack_wave, draw_orbit_egg
 from .boss_walk import frame_at
 from .defender_walk import frame_at as defender_frame_at
-from .combat_fx import CombatEffects, GROUND_EFFECTS, posed_position
+from .combat_fx import CombatEffects, GROUND_EFFECTS, hit_feedback, posed_position
 from .config import (
     BASE_RADIUS, BG, BLUE, BORDER, BOSS_PHASE_COUNT, BOSS_WAVE,
     DEFENSES, DOG_EFFECT_DURATION, ENEMY_KINDS, FIELD, GOLD, GREEN, HARD_WAVES, HEIGHT,
@@ -1149,9 +1149,11 @@ class Interface:
         self.prepare_focus_area = None
         self.prepare_selection_active = False
 
-    def click(self, x, y):
+    def click(self, x, y, *, right=False):
         self.pointer = (x, y)
         if self.drawn_phase != self.game.phase or (self.tutorial_input_locked and not self.developer_open):
+            return
+        if right and (self.game.phase != 'combat' or self.confirmation_open or self.developer_open):
             return
         if self.confirmation_open:
             for button in self.buttons:
@@ -1165,6 +1167,8 @@ class Interface:
         for button_index in range(len(self.buttons) - 1, -1, -1):
             button = self.buttons[button_index]
             if inside(x, y, button.bounds):
+                if right:
+                    return
                 self.focused_button_index = None
                 insufficient_build = False
                 if self.game.phase == 'prepare':
@@ -1196,11 +1200,9 @@ class Interface:
                 self.clear_prepare_focus()
             return
         if self.game.phase == 'combat':
-            if self.game.mode == 'endless':
-                aim = self.endless_aim(x, y)
-                if aim is not None:
-                    self.fire_held = True
-                    self.game.fire_player(aim)
+            if self.game.mode == 'endless' and not right:
+                self.fire_held = True
+                self.game.fire_player(world_point)
             else:
                 self.game.manual_attack()
             return
@@ -1508,11 +1510,12 @@ class Interface:
             outline = '#ff424b' if enemy.is_milk_egg else kind.color
             draw.circle(x, y, radius, '#63323c', outline=outline, width=2)
             pose_x, pose_y = posed_position(x, y, enemy.attack_pose)
+            kick_x, kick_y, flash = hit_feedback(enemy.hit_pose)
             sprite_foot = pose_y + (BOSS_FOOT_OFFSET if kind.boss else ENEMY_FOOT_OFFSET)
             if enemy.is_milk_egg:
                 if enemy.hatch_left < 1 and not enemy.stunned:
                     pose_x += 2 * sin(enemy.hatch_left * 35)
-                sprite_top = draw.sprite('milk_egg', pose_x, sprite_foot)
+                sprite_top = draw.sprite('milk_egg', pose_x + kick_x, sprite_foot + kick_y, flash=flash)
                 self.bar(x - 14, y + 14, 28, 5, 1 - enemy.hatch_left / MILK_EGG_HATCH_TIME,
                          GOLD, border=1)
             elif enemy.kind == SHARK_BOSS_KIND:
@@ -1521,8 +1524,8 @@ class Interface:
                     sprite_foot -= 9 * sin(attack.progress * pi)
                 elif enemy.walking and enemy.attack_pose is None:
                     sprite_foot -= 5 * abs(sin(enemy.walk_distance * 0.12))
-                sprite_top = draw.sprite(kind.artwork, pose_x, sprite_foot,
-                                         facing_right=enemy.facing_right)
+                sprite_top = draw.sprite(kind.artwork, pose_x + kick_x, sprite_foot + kick_y,
+                                         facing_right=enemy.facing_right, flash=flash)
             elif kind.boss:
                 eggs = game.orbiting_eggs(enemy)
                 dormant = enemy.stunned > 0
@@ -1534,7 +1537,8 @@ class Interface:
                 if club_angle is not None:
                     sprite_foot = y + BOSS_FOOT_OFFSET
                     sprite_top = draw.boss_sprite(
-                        x, sprite_foot, None, wave.facing_right, club_angle=club_angle
+                        x + kick_x, sprite_foot + kick_y, None, wave.facing_right,
+                        club_angle=club_angle, flash=flash,
                     )
                 else:
                     walk_frame = (
@@ -1542,7 +1546,8 @@ class Interface:
                         if enemy.walking and not dormant and enemy.attack_pose is None
                         else None
                     )
-                    sprite_top = draw.boss_sprite(pose_x, sprite_foot, walk_frame, enemy.facing_right)
+                    sprite_top = draw.boss_sprite(pose_x + kick_x, sprite_foot + kick_y,
+                                                  walk_frame, enemy.facing_right, flash=flash)
                 for egg_x, egg_y, angle in eggs:
                     if egg_y >= y:
                         draw_orbit_egg(draw, egg_x, egg_y, angle, dormant=dormant)
@@ -1553,7 +1558,8 @@ class Interface:
                     sprite_foot = pose_y + ENEMY_FOOT_OFFSET * endless.GIANT_SIZE
                 if enemy.kind == NAIMOUSE_KIND and enemy.walking and enemy.attack_pose is None:
                     sprite_foot -= 3 * abs(sin(enemy.walk_distance * 0.14))
-                sprite_top = draw.sprite(artwork, pose_x, sprite_foot)
+                sprite_top = draw.sprite(artwork, pose_x + kick_x, sprite_foot + kick_y, flash=flash)
+            sprite_top -= kick_y  # Keep health bars and status lamps steady.
             if enemy.knockback_effect > 0:
                 icon_x = (x - radius - 25 if x > game.base[0]
                           else x + radius + 3)
@@ -1917,10 +1923,10 @@ class Interface:
                          EXPERIENCE_METER, segments=12)
         if endless_mode:
             self.label(868, 399, '按住滑鼠左鍵朝游標射擊', 'Hold left-click to aim and fire', 14, MUTED)
-            self.label(868, 430, 'Space：圓形範圍近戰', 'Space: circular melee', 15, GOLD)
+            self.label(868, 430, 'Space / 右鍵  範圍近戰', 'Space / RMB  Area melee', 15, GOLD)
         else:
             self.label(868, 399, '自動遠程射擊；近戰需手動', 'Auto ranged; melee is manual', 14, MUTED)
-            self.label(868, 430, 'Space / 點擊：圓形範圍近戰', 'Space / click: circular melee', 15, GOLD)
+            self.label(868, 430, 'Space / 左鍵 / 右鍵  範圍近戰', 'Space / LMB / RMB  Area melee', 15, GOLD)
         self.label(868, 478, 'WASD 移動', 'WASD to move', 15)
         self.label(868, 511, '靠近零件或能量會自動吸取', 'Nearby drops fly to you', 14, MUTED)
         self.label(868, 544, 'Tab 切換；Enter 選取；Esc 暫停',
@@ -2154,8 +2160,8 @@ class Interface:
                     self.open_leaderboard, GOLD, size=13)
         self.poweroff_button(756, 251, 34, 34)
         self.pixel_frame((408, 461, 336, 32), FRAME_INK, step=4)
-        self.label(576, 477, 'WASD 移動  ·  Space 近戰  ·  Esc 暫停',
-                   'WASD Move  ·  Space Melee  ·  Esc Pause', 15, MUTED, 'center')
+        self.label(576, 477, 'WASD 移動 · Space/右鍵 近戰 · Esc 暫停',
+                   'WASD Move · Space/RMB Melee · Esc Pause', 15, MUTED, 'center')
 
     def draw_help(self):
         self.overlay(176, 119, 800, 492)
@@ -2163,10 +2169,10 @@ class Interface:
         rows = (
             ('[Tab] ／ [Shift+Tab] 切換按鈕，[Enter] 選取。[W][A][S][D] 移動。',
              '[Tab] / [Shift+Tab] focus buttons, [Enter] selects, and [W][A][S][D] move.'),
-            ('一般模式自動遠射，按 [Space] 或點擊場地近戰。',
-             'Standard autofires. Press [Space] or click the field for melee.'),
-            ('無限模式按住 [左鍵] 射擊，按 [Space] 近戰。',
-             'In Endless, hold [LMB] to fire and press [Space] for melee.'),
+            ('一般模式自動遠射，按 [Space] 或在場地按 [左鍵]、[右鍵] 近戰。',
+             'Standard autofires. Use [Space] or either mouse button on the field for melee.'),
+            ('無限模式按住 [左鍵] 射擊，按 [Space] 或在場地按 [右鍵] 近戰。',
+             'In Endless, hold [LMB] to fire. Use [Space] or right-click the field for melee.'),
             ('零件與能量會飛向靠近的玩家，掉落物閃爍時快去撿取。',
              'Nearby parts and energy fly to you. Pick up drops when they start flashing.'),
             ('備戰時用 [↑][↓] 選塔種、[←][→] 選塔位，[Enter] 或 [1]–[5] 建造，[Delete] 拆除。',
@@ -2507,8 +2513,9 @@ class Interface:
             (('移動守衛', 'Move the defender'), ('W', 'A', 'S', 'D'),
              ('按任一移動鍵，讓框住的守衛走一步。', 'Press any movement key to move the highlighted defender.'),
              ('守住禮堂，並照顧左上方顯示的守衛生命。', 'Protect the auditorium and keep the defender alive.')),
-            (('近戰與遠程攻擊', 'Melee and ranged attacks'), ('SPACE',),
-             ('靠近亮框內的熊，按 [Space] 或點擊場地施展近戰。', 'Approach the bear. Press [Space] or click the field to use melee.'),
+            (('近戰與遠程攻擊', 'Melee and ranged attacks'), ('SPACE', 'LMB', 'RMB'),
+             ('靠近亮框內的熊，按 [Space] 或在場地按 [左鍵]、[右鍵] 近戰。',
+              'Approach the bear. Use [Space] or either mouse button on the field for melee.'),
              ('正式戰鬥時，守衛也會自動朝附近的敵人射擊。', 'During live waves, the defender also fires at nearby enemies automatically.')),
             (('收集兩種資源', 'Collect both resources'), ('W', 'A', 'S', 'D'),
              ('走向亮框內的掉落物，收集金色零件和紫色能量。', 'Walk toward the highlighted gold parts and purple energy.'),

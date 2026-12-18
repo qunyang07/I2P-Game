@@ -1,4 +1,4 @@
-"""Headless regression checks for pause-menu navigation and local score storage."""
+"""Headless regression checks for game controls, menus and local score storage."""
 
 import tempfile
 import unittest
@@ -11,6 +11,7 @@ from i2p_game.interface import Interface
 from i2p_game.leaderboard import (
     LEADERBOARD_LIMIT, SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable,
 )
+from i2p_game.models import Button
 
 
 class TitleBackgroundTests(unittest.TestCase):
@@ -39,6 +40,65 @@ class TitleBackgroundTests(unittest.TestCase):
         ui.title()
         ui.draw()
         ui.canvas.title_background.assert_called_once_with()
+
+
+class MouseCombatTests(unittest.TestCase):
+    def test_right_click_uses_the_same_melee_cooldown_in_all_modes(self):
+        for mode, difficulty in (('standard', 'normal'), ('standard', 'hard'), ('endless', 'normal')):
+            with self.subTest(mode=mode, difficulty=difficulty):
+                ui = Interface(Mock(chinese=True))
+                ui.start(difficulty, mode=mode)
+                game = ui.game
+                if mode == 'endless':
+                    game.advance_wave()
+                ui.drawn_phase = game.phase
+                enemy = game.new_regular_enemy(0, game.player_x + 25, game.player_y)
+                game.enemies.append(enemy)
+                ui.click(550, 390, right=True)
+                self.assertEqual(enemy.hp, enemy.max_hp - game.damage - 16)
+                self.assertFalse(ui.fire_held)
+                self.assertFalse(game.projectiles)
+                ui.key_down('space')
+                ui.click(550, 390, right=True)
+                self.assertEqual(len(game.damage_numbers), 1)
+                if mode == 'standard':
+                    game.melee_wait = 0
+                    ui.click(550, 390)
+                    self.assertEqual(len(game.damage_numbers), 2)
+
+    def test_right_click_during_endless_fire_keeps_left_button_held(self):
+        ui = Interface(Mock(chinese=False))
+        ui.start_endless()
+        ui.game.advance_wave()
+        ui.drawn_phase = 'combat'
+        ui.click(550, 390)
+        self.assertTrue(ui.fire_held)
+        self.assertEqual(ui.game.melee_wait, 0)
+        ui.click(550, 390, right=True)
+        self.assertTrue(ui.fire_held)
+        self.assertGreater(ui.game.melee_wait, 0)
+        self.assertEqual(len(ui.game.projectiles), 1)
+        ui.release_pointer()
+        self.assertFalse(ui.fire_held)
+
+    def test_right_click_ignores_menus_minimap_and_developer_controls(self):
+        ui = Interface(Mock(chinese=False))
+        ui.start_endless()
+        action = Mock()
+        ui.buttons = [Button((500, 350, 100, 80), action)]
+        ui.drawn_phase = 'prepare'
+        ui.click(550, 390, right=True)
+        ui.game.advance_wave()
+        ui.drawn_phase = 'combat'
+        ui.click(550, 390, right=True)
+        ui.click(65, 150, right=True)
+        ui.click(970, 370, right=True)
+        ui.developer_open = True
+        ui.click_developer = Mock()
+        ui.click(440, 390, right=True)
+        action.assert_not_called()
+        ui.click_developer.assert_not_called()
+        self.assertEqual(ui.game.melee_wait, 0)
 
 
 class PauseNavigationTests(unittest.TestCase):

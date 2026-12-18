@@ -43,6 +43,7 @@ class Enemy:
     hatch_left: float | None = None
     is_clone: bool = False
     control_count: int = 0
+    hit_pose: AttackPose | None = field(default=None, compare=False)
 
     @property
     def is_milk_egg(self):

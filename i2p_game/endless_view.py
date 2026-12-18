@@ -134,9 +134,8 @@ class WorldCanvas:
     def terrain_details(self, name, x, y):
         self.canvas.terrain_details(name, *self.screen_point(x, y))
 
-    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False):
-        return self.canvas.sprite(name, *self.screen_point(x, foot_y),
-                                  slot_owner=slot_owner, facing_right=facing_right) - self.screen_origin_y
+    def sprite(self, name, x, foot_y, **style):
+        return self.canvas.sprite(name, *self.screen_point(x, foot_y), **style) - self.screen_origin_y
 
     def defender_sprite(self, x, foot_y, frame, facing_right):
         if self.text_camera is not None:
