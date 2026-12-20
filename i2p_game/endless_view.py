@@ -79,6 +79,12 @@ class WorldCanvas:
     def circle(self, x, y, *args, **style):
         self.canvas.circle(*self.screen_point(x, y), *args, **style)
 
+    def pixel_effect(self, layer, x, y, width, height):
+        self.canvas.pixel_effect(layer, *self.screen_point(x, y), width, height)
+
+    def signal_wave(self, x, y, reach, progress):
+        self.canvas.signal_wave(*self.screen_point(x, y), reach, progress)
+
     def range_indicator(self, x, y, radius, color):
         self.canvas.range_indicator(*self.screen_point(x, y), radius, color)
 
@@ -137,10 +143,10 @@ class WorldCanvas:
     def sprite(self, name, x, foot_y, **style):
         return self.canvas.sprite(name, *self.screen_point(x, foot_y), **style) - self.screen_origin_y
 
-    def defender_sprite(self, x, foot_y, frame, facing_right):
+    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False):
         if self.text_camera is not None:
             art, (px, py), top = self.canvas.defender_sprite_frame(
-                *self.screen_point(x, foot_y), frame, facing_right
+                *self.screen_point(x, foot_y), frame, facing_right, melee=melee
             )
             left, top_edge, _, _ = self.text_camera.screen_bounds
             zoom = self.text_camera.scale / self.canvas.scale
@@ -148,7 +154,7 @@ class WorldCanvas:
             self.pending_overlays.append((self.text_canvas.draw_zoomed_defender, args))
             return top - self.screen_origin_y
         return self.canvas.defender_sprite(
-            *self.screen_point(x, foot_y), frame, facing_right
+            *self.screen_point(x, foot_y), frame, facing_right, melee=melee
         ) - self.screen_origin_y
 
     def boss_sprite(self, x, foot_y, *args, **pose):

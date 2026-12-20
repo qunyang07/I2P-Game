@@ -4,24 +4,27 @@ from functools import lru_cache
 from itertools import groupby
 
 
+# Eight brass teeth, a recessed bore and a bright bevel on the upper left.
 GEAR = (
-    '.....###.....',
-    '..#####H###..',
-    '.##HHHHHGH##.',
-    '.#HHLHHGGGG#.',
-    '##HHGGGGGGG##',
-    '#HLGG###GGGD#',
-    '#HGG#...#GGD#',
-    '#HGG#...#GDD#',
-    '##GGG###GDD##',
-    '.#HGDDDDDDD#.',
-    '.##GDDDDD###.',
-    '..#####D###..',
-    '.....###.....',
+    '.....#####.....',
+    '..##.#WWL#.##..',
+    '.#WH##LLG##HL#.',
+    '.#HLWWHHLLLGD#.',
+    '..#WHGDDDGDD#..',
+    '.##LGD###DGL##.',
+    '#WHLG#...#GLGG#',
+    '#HLGG#...#HLGD#',
+    '#LGGD#...#WLGD#',
+    '.##GGD###HGD##.',
+    '..#DGLHHHLGD#..',
+    '.#HLGGGGGGDDD#.',
+    '.#GD##GDD##DS#.',
+    '..##.#DDS#.##..',
+    '.....#####.....',
 )
 GEAR_COLORS = {
-    '#': '#211923', 'H': '#fff3ba', 'L': '#ffd87c',
-    'G': '#e9a94c', 'D': '#a76a35',
+    '#': '#24182a', 'W': '#fffde2', 'H': '#ffed98', 'L': '#ffcf4a',
+    'G': '#f89a21', 'D': '#b74e18', 'S': '#71321f',
 }
 
 CRYSTAL = (

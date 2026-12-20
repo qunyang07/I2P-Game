@@ -3,7 +3,7 @@
 import random
 from math import cos, hypot, sin, tau
 
-from . import endless
+from . import endless, signal_wave
 
 from .boss_attacks import (
     BossCombatState, CRACK_COOLDOWN, CRACK_FIRST_DELAY, CRACK_GROUND_OFFSET, CRACK_INTERRUPT_DELAY,
@@ -23,7 +23,7 @@ from .config import (
     MILK_EGG_HATCH_TIME, MILK_EGG_HP_RATIO, MILK_EGG_INTERVAL, MILK_EGG_RADIUS,
     NAIMOUSE_KIND, NIULAI_PROJECTILE_COLOR,
     PADS, PLAYER_MELEE_COOLDOWN,
-    PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RANGED_INTERVAL,
+    PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RADIUS, PLAYER_RANGED_INTERVAL,
     PLAYER_RANGED_RANGE, REPAIR_COST, REPAIR_HP, SPAWN_INTERVALS,
     SHARK_BOSS_KIND, STARTING_PLAYER_HP, UPGRADES, WAVES, standard_boss_hp,
 )
@@ -35,7 +35,7 @@ from .endless_upgrades import (
     tower_stun_duration,
     tower_upgrade_cost, wall_taunt_range,
 )
-from .geometry import distance
+from .geometry import distance, slide_past_circle
 from .models import AttackEffect, AttackPose, DamageNumber, Drop, Enemy, LakeFrog, Projectile, Tower
 from .shark_attacks import (
     DASH_COOLDOWN, DASH_HALF_WIDTH, DASH_RECOVERY, DASH_TRAVEL, DASH_TRIGGER, DASH_WARNING,
@@ -44,6 +44,7 @@ from .shark_attacks import (
 )
 
 
+PICKUP_PULSE_DURATION = 0.36
 LAKE_FROG_SPEED = 205
 LAKE_FROG_HEALTH_DECAY = 4
 LAKE_FROG_RADIUS = 9
@@ -83,9 +84,8 @@ class Game:
         self.boss_preparation = False
         self.boss_phase = 0
         self.reset_boss_attacks()
-        left, top, width, height = self.field
-        self.player_x = left + width / 2
-        self.player_y = top + height / 2
+        self.player_x = self.base[0]
+        self.player_y = self.base[1] + BASE_RADIUS + PLAYER_RADIUS + 24
         self.player_hp = self.max_player_hp = STARTING_PLAYER_HP
         self.base_hp = MAX_BASE_HP
         self.dev_invincible = False
@@ -116,6 +116,7 @@ class Game:
         self.drops = []
         self.damage_numbers = []
         self.attack_effects = []
+        self.pickup_pulses = {}  # Remaining fraction by Drop.energy, one pulse per resource.
         self.player_attack_pose = None
         self.towers = [None] * len(self.pads)
         self.unlocked_pads = [
@@ -195,6 +196,7 @@ class Game:
         self.lake_frogs.clear()
         self.damage_numbers.clear()
         self.attack_effects.clear()
+        self.pickup_pulses.clear()
         self.endless_boss_states.clear()
         self.boss_encounters = int(self.difficulty == 'hard' and self.wave > BOSS_WAVE)
         self.boss_spawned = False
@@ -247,6 +249,7 @@ class Game:
             if effect.style in ('repair', 'upgrade', 'demolish')
         ]
         self.player_attack_pose = None
+        self.melee_flash = 0.0
         for tower in self.towers:
             if tower is not None:
                 tower.attack_pose = None
@@ -468,6 +471,10 @@ class Game:
         return AttackPose(dx / length * travel, dy / length * travel, lift, duration)
 
     def update_attack_animation(self, dt):
+        if self.pickup_pulses:
+            decay = dt / PICKUP_PULSE_DURATION
+            self.pickup_pulses = {energy: left - decay for energy, left in self.pickup_pulses.items()
+                                  if left > decay}
         for enemy in self.enemies:
             if enemy.hit_pose is not None:
                 enemy.hit_pose.age += dt
@@ -497,10 +504,10 @@ class Game:
         old_x, old_y = self.player_x, self.player_y
         length = hypot(dx, dy)
         if length:
-            if self.tutorial_active:
-                self.tutorial_moved = True
-            self.player_x += self.player_speed * dx / length * dt
-            self.player_y += self.player_speed * dy / length * dt
+            step = self.player_speed * dt / length
+            self.player_x, self.player_y = slide_past_circle(
+                old_x, old_y, dx * step, dy * step, self.base, BASE_RADIUS + PLAYER_RADIUS,
+            )
         left, top, width, height = self.field
         self.player_x = max(left + 18, min(left + width - 18, self.player_x))
         self.player_y = max(top + 18, min(top + height - 18, self.player_y))
@@ -508,6 +515,8 @@ class Game:
         traveled = hypot(moved_x, self.player_y - old_y)
         self.player_walking = traveled > 0.001
         if self.player_walking:
+            if self.tutorial_active:
+                self.tutorial_moved = True
             self.player_walk_distance += traveled
             if abs(moved_x) > 0.001:
                 self.player_facing_right = moved_x > 0
@@ -546,6 +555,7 @@ class Game:
                 remaining.append(drop)
                 continue
             if gap <= DROP_COLLECT_RANGE + travel:
+                self.pickup_pulses[drop.energy] = 1.0
                 if drop.energy:
                     self.energy += 1
                 else:
@@ -993,13 +1003,18 @@ class Game:
             speed *= 2.0
         return speed
 
+    @staticmethod
+    def contact_point(origin, target, radius):
+        dx, dy = target[0] - origin[0], target[1] - origin[1]
+        gap = max(1.0, hypot(dx, dy))
+        inset = min(radius, max(0.0, gap - 4))
+        return target[0] - dx / gap * inset, target[1] - dy / gap * inset
+
     def enemy_strike(self, enemy, target, contact_radius=0):
         kind = ENEMY_KINDS[enemy.kind]
         origin = (enemy.x, enemy.y)
-        dx, dy = target[0] - enemy.x, target[1] - enemy.y
-        gap = max(1.0, hypot(dx, dy))
-        inset = min(contact_radius, max(0.0, gap - 4))
-        impact = (target[0] - dx / gap * inset, target[1] - dy / gap * inset)
+        dx = target[0] - enemy.x
+        impact = self.contact_point(origin, target, contact_radius)
         if enemy.kind == SHARK_BOSS_KIND:
             if dx:
                 enemy.facing_right = dx > 0
@@ -1013,6 +1028,14 @@ class Game:
             travel = 12 if kind.targets_player else 9
             enemy.attack_pose = self.pose_toward(origin, target, travel, 5)
             self.add_attack_effect(kind.artwork, origin, impact, duration=0.24)
+        return impact
+
+    def damage_base(self, damage, source, impact):
+        if self.dev_invincible or self.base_hp <= 0 or damage <= 0:
+            return
+        self.show_damage_number(*self.base, min(self.base_hp, damage), '#ff2020')
+        self.base_hp = max(0, self.base_hp - damage)
+        self.add_attack_effect('structure_dust', source, impact, radius=36, duration=0.56)
 
     def damage_wall(self, index, damage, source):
         tower = self.towers[index]
@@ -1020,8 +1043,9 @@ class Game:
         self.show_damage_number(*pad, min(tower.hp, damage), '#ffaaa6')
         tower.hp = max(0, tower.hp - damage)
         tower.attack_pose = self.pose_toward(pad, source, -5, 3)
-        self.add_attack_effect('wall', source, pad, radius=32 if not tower.hp else 22,
-                               duration=0.32)
+        impact = self.contact_point(source, pad, 18)
+        self.add_attack_effect('structure_dust', source, impact,
+                               radius=30 if tower.hp else 46, duration=0.52 if tower.hp else 0.68)
         if tower.hp == 0:
             self.towers[index] = None
 
@@ -1042,22 +1066,20 @@ class Game:
             self.enemies.append(egg)
 
     def move_enemy(self, enemy, dx, dy, length, travel):
-        enemy.x += dx * travel / length
-        enemy.y += dy * travel / length
         if travel <= 0:
             return
+        enemy.x += dx * travel / length
+        enemy.y += dy * travel / length
+        enemy.walking = True
+        previous_distance = enemy.walk_distance
+        enemy.walk_distance += travel
         if enemy.kind == NAIMOUSE_KIND:
-            enemy.walking = True
-            enemy.walk_distance += travel
             self.lay_milk_eggs(enemy, dx / length, dy / length, travel)
-            return
         if not ENEMY_KINDS[enemy.kind].boss:
             return
-        enemy.walking = True
         if dx:
             enemy.facing_right = dx > 0
-        previous_step = int(enemy.walk_distance / STEP_DISTANCE)
-        enemy.walk_distance += travel
+        previous_step = int(previous_distance / STEP_DISTANCE)
         step = int(enemy.walk_distance / STEP_DISTANCE)
         if enemy.kind == BOSS_KIND and step != previous_step:
             foot_x = enemy.x + (18 if step % 2 else 7) * (-1 if enemy.facing_right else 1)
@@ -1157,12 +1179,8 @@ class Game:
                         ))
                     else:
                         damage = self.scaled_enemy_damage(kind.base_damage)
-                        self.enemy_strike(enemy, self.base, BASE_RADIUS - 4)
-                        if not self.dev_invincible:
-                            self.show_damage_number(
-                                *self.base, min(self.base_hp, damage), '#ff2020'
-                            )
-                            self.base_hp = max(0, self.base_hp - damage)
+                        impact = self.enemy_strike(enemy, self.base, BASE_RADIUS - 4)
+                        self.damage_base(damage, (enemy.x, enemy.y), impact)
 
             if (enemy.stunned <= 0 and self.hurt_wait <= 0
                     and distance(enemy.x, enemy.y, self.player_x, self.player_y) < enemy.radius + 13):
@@ -1293,7 +1311,7 @@ class Game:
                 duration = tower_stun_duration(defense, level, endless_mode)
                 boss_duration = tower_stun_duration(defense, level, endless_mode, boss=True)
                 tower.attack_pose = AttackPose(lift=3, duration=0.24)
-                self.add_attack_effect('stop_wave', pad, radius=reach, duration=0.40)
+                self.add_attack_effect('stop_wave', pad, radius=reach, duration=signal_wave.DURATION)
                 for enemy in targets:
                     boss = ENEMY_KINDS[enemy.kind].boss
                     applied = boss_duration if boss else duration
@@ -1455,12 +1473,9 @@ class Game:
                     self.damage_wall(first_wall, projectile.damage, cue_origin)
                     continue
                 if base_hit:
-                    self.projectile_impact(projectile, point_at(base_t), cue_origin)
-                    if not self.dev_invincible:
-                        self.show_damage_number(
-                            *self.base, min(self.base_hp, projectile.damage), '#ff2020'
-                        )
-                        self.base_hp = max(0, self.base_hp - projectile.damage)
+                    impact = point_at(base_t)
+                    self.projectile_impact(projectile, impact, cue_origin)
+                    self.damage_base(projectile.damage, cue_origin, impact)
                     continue
             elif projectile.target_type == 'player':
                 t, hit = segment_hit(self.player_x, self.player_y, 16)
@@ -1568,8 +1583,10 @@ class Game:
                 continue
             self.kills += 1
             if not enemy.giant:  # Giants and eggs already have their own break effects.
-                self.add_attack_effect('defeat', (enemy.x, enemy.y - enemy.radius),
-                                       radius=enemy.radius + 14, duration=0.30)
+                self.attack_effects.append(AttackEffect(
+                    'defeat', (enemy.x, enemy.y - enemy.radius),
+                    radius=enemy.radius + 18, duration=0.38, artwork=ENEMY_KINDS[enemy.kind].artwork,
+                ))
             xp_gain = ENEMY_KINDS[enemy.kind].xp_reward
             hard = self.difficulty == 'hard'
             if hard:

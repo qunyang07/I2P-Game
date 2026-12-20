@@ -1,5 +1,6 @@
 """Application entry points for Pygame and Tkinter."""
 
+from .artwork import ASSET_DIR
 from .config import (
     BG, HEIGHT, MAX_WINDOW_SCALE, MIN_WINDOW_SCALE, WIDTH,
 )
@@ -105,6 +106,28 @@ def initial_window_size(pygame):
     )
 
 
+def load_melee_sound(pygame):
+    """Load once, and keep play available even without an audio output device."""
+    try:
+        pygame.mixer.init(size=-16, buffer=512)
+        sound = pygame.mixer.Sound(str(ASSET_DIR / 'audio' / 'naifrog_laughing.mp3'))
+        # The supplied laugh starts with 150 ms of silence. Skip only whole silent
+        # PCM frames so both stereo channels stay aligned, even at high game speed.
+        _, sample_bits, channels = pygame.mixer.get_init()
+        if sample_bits < 0:
+            data = sound.get_raw()
+            frame_size = channels * (-sample_bits // 8)
+            silence = len(data) - len(data.lstrip(b'\0'))
+            start = silence - silence % frame_size
+            if 0 < start < len(data):
+                sound = pygame.mixer.Sound(buffer=data[start:])
+        sound.set_volume(0.55)
+        return sound
+    except (pygame.error, OSError, NotImplementedError, ImportError) as error:
+        print(f'Melee audio unavailable: {error}')
+        return None
+
+
 def run_pygame(pygame, *, chinese=True):
     pygame.display.init()
     pygame.font.init()
@@ -118,7 +141,7 @@ def run_pygame(pygame, *, chinese=True):
         pygame.display.set_caption('大禮堂防衛戰' if chinese else 'Auditorium Defense')
         canvas = PygameCanvas(pygame, screen)
         canvas.chinese = chinese
-        interface = Interface(canvas)
+        interface = Interface(canvas, melee_sound=load_melee_sound(pygame))
         pygame_arrow_keys = {
             pygame.K_LEFT: 'left', pygame.K_UP: 'up',
             pygame.K_RIGHT: 'right', pygame.K_DOWN: 'down',
@@ -239,6 +262,7 @@ def run_pygame(pygame, *, chinese=True):
 
 
 def run_tkinter(*, chinese=True):
+    import pygame
     import tkinter as tk
     from tkinter import font
 
@@ -249,7 +273,8 @@ def run_tkinter(*, chinese=True):
     widget.pack()
     canvas = TkCanvas(widget, font.families(root))
     canvas.chinese = chinese
-    interface = Interface(canvas)
+    interface = Interface(canvas, melee_sound=load_melee_sound(pygame))
+
     def key_press(event):
         if interface.score_input_bounds is not None and event.char.isprintable():
             interface.score_text_input(event.char)
@@ -280,7 +305,10 @@ def run_tkinter(*, chinese=True):
         root.after(ceil(remaining * 1000), frame)
 
     frame()
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        pygame.mixer.quit()
 
 
 def main(*, chinese=True):

@@ -17,6 +17,7 @@ ARTWORK_FILES = {
     "field2": NEW_IMAGE_DIR / "field2_bg.png",
     "auditorium_logo": NEW_IMAGE_DIR / "auditorium_pixel.png",
     "defender": NEW_IMAGE_DIR / "NaiFrog.png",
+    "defender_melee": NEW_IMAGE_DIR / "Naifrog_fight.png",
     "small_frog": NEW_IMAGE_DIR / "NaiFrog.png",
     "bear": NEW_IMAGE_DIR / "Bear.png",
     "small_bear": NEW_IMAGE_DIR / "small_bear.png",
@@ -31,7 +32,7 @@ ARTWORK_FILES = {
     "shark_dash_warning": NEW_IMAGE_DIR / "shark-dash-warning.png",
     "shark_geyser_warning": NEW_IMAGE_DIR / "shark-geyser-warning.png",
     "traffic_light": NEW_IMAGE_DIR / "Traffic_light.png",
-    "wall": NEW_IMAGE_DIR / "Wall.jpg",
+    "wall": NEW_IMAGE_DIR / "wall-pixel.png",
     "lake": NEW_IMAGE_DIR / "cheng-kung-lake-blue.png",
     "dog": NEW_IMAGE_DIR / "dog.png",
     "bark": NEW_IMAGE_DIR / "bark.png",
@@ -45,6 +46,7 @@ SPRITE_SIZES = {
     "field2": (810, 553),
     "auditorium_logo": (126, 84),
     "defender": (42, 84),
+    "defender_melee": (66, 74),
     "small_frog": (20, 39),
     "bear": (42, 61),
     "small_bear": (42, 56),
@@ -59,7 +61,7 @@ SPRITE_SIZES = {
     "shark_dash_warning": (300, 31),
     "shark_geyser_warning": (124, 120),
     "traffic_light": (24, 58),
-    "wall": (68, 52),
+    "wall": (80, 42),
     "lake": (64, 42),
     "dog": (42, 50),
     "bark": (34, 34),
@@ -83,6 +85,8 @@ SPRITE_CROP_ALPHA = {
 
 # Source boxes trim transparent margins consistently in both renderers.
 SPRITE_SOURCE_BOXES = {
+    "wall": (45, 69, 1639, 903),
+    "defender_melee": (14, 35, 1116, 1282),
     "lake": (100, 74, 1461, 896),
     "naimouse": (88, 31, 366, 413),
     "giant_naimouse": (88, 31, 366, 413),

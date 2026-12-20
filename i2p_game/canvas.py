@@ -21,6 +21,7 @@ from .boss_walk import hip_row, leg_strips, motion
 from .config import HEIGHT, RENDER_SCALE, WIDTH
 from .endless_terrain import draw_terrain, foreground_mask
 from .endless_view import Camera, WorldCanvas
+from .signal_wave import signal_frame
 
 
 RANGE_FEATHER = 9
@@ -287,6 +288,26 @@ class PygameCanvas:
             yield
         finally:
             self.screen.set_clip(previous)
+
+    def shake_field(self, bounds, dx, dy):
+        # Shift only the rendered world. HUD, menus and input coordinates stay put.
+        with self.world_clip(bounds):
+            self.screen.scroll(round(dx * self.scale), round(dy * self.scale))
+
+    def focus_field(self, bounds, point, zoom):
+        """Magnify only the battlefield, clamping the crop to the playable area."""
+        if zoom <= 1:
+            return
+        x, y, w, h = bounds
+        left, top = int(x * self.scale), int(y * self.scale)
+        width = int((x + w) * self.scale) - left
+        height = int((y + h) * self.scale) - top
+        field = self.screen.subsurface((left, top, width, height))
+        crop = self.pg.Rect(0, 0, max(1, round(width / zoom)), max(1, round(height / zoom)))
+        crop.center = round(point[0] * self.scale) - left, round(point[1] * self.scale) - top
+        crop.clamp_ip(field.get_rect())
+        # Source and destination overlap, so take an independent copy before scaling.
+        self.pg.transform.scale(field.subsurface(crop).copy(), field.get_size(), field)
 
     def present(self):
         """Downsample the frame into the display without smoothscale's memory growth."""
@@ -612,9 +633,10 @@ class PygameCanvas:
     def image(self, name, x, y):
         self.screen.blit(self.art[name], (int(x * self.scale), int(y * self.scale)))
 
-    def effect_image(self, name, x, y, width, height, *, angle=0, opacity=1.0):
+    def effect_image(self, name, x, y, width, height, *, angle=0, opacity=1.0, flip_x=False):
         size = max(1, round(width * self.scale)), max(1, round(height * self.scale))
-        image = _effect_surface(self.pg, self.art[name], size, angle, round(opacity * 255))
+        source = self.pg.transform.flip(self.art[name], True, False) if flip_x else self.art[name]
+        image = _effect_surface(self.pg, source, size, angle, round(opacity * 255))
         center = round(x * self.scale), round(y * self.scale)
         self.screen.blit(image, image.get_rect(center=center))
 
@@ -697,10 +719,14 @@ class PygameCanvas:
             art.fill(color, rect.move(-bounds.left, -bounds.top))
         self._blit_actor(art, bounds.topleft)
 
-    def defender_sprite_frame(self, x, foot_y, frame, facing_right):
-        source = self.art['defender']
+    def defender_sprite_frame(self, x, foot_y, frame, facing_right, *, melee=False):
+        name = 'defender_melee' if melee else 'defender'
+        source = self.art[name]
         width, height = source.get_size()
-        key = frame, facing_right
+        if melee:
+            # The open palm faces right in the source, opposite the idle sprite.
+            frame, facing_right = None, not facing_right
+        key = name, frame, facing_right
         if key not in self.defender_walk_art:
             art = source
             if frame is not None:
@@ -717,10 +743,10 @@ class PygameCanvas:
             foot_y -= defender_walk.bob(frame)
         art = self.defender_walk_art[key]
         position = int(x * self.scale - width / 2), int(foot_y * self.scale - height)
-        return art, position, foot_y - self.art_content_heights['defender']
+        return art, position, foot_y - self.art_content_heights[name]
 
-    def defender_sprite(self, x, foot_y, frame, facing_right):
-        art, position, top = self.defender_sprite_frame(x, foot_y, frame, facing_right)
+    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False):
+        art, position, top = self.defender_sprite_frame(x, foot_y, frame, facing_right, melee=melee)
         self._blit_actor(art, position)
         return top
 
@@ -866,6 +892,20 @@ class PygameCanvas:
         if outline:
             self.pg.draw.circle(self.screen, outline, center, int(radius * self.scale),
                                 max(1, round(width * self.scale)))
+
+    def signal_wave(self, x, y, reach, progress):
+        clip = self.screen.get_clip()
+        viewport = tuple(round(n / self.scale) for n in clip)
+        frame = signal_frame(x, y, reach, progress, viewport)
+        if frame is None:
+            return
+        layer, position = frame
+        self.pixel_effect(layer, *position, *layer.get_size())
+
+    def pixel_effect(self, layer, x, y, width, height):
+        size = round(width * self.scale), round(height * self.scale)
+        self.screen.blit(self.pg.transform.scale(layer, size),
+                         (round(x * self.scale), round(y * self.scale)))
 
     def range_indicator(self, x, y, radius, color):
         radius = round(radius * self.scale)
@@ -1129,10 +1169,7 @@ class TkCanvas:
         self._text_images = {}
         self.effect_sources = {}
         self.effect_frame_images = []
-        # Tk's built-in photo reader needs the bundled PNG versions.
-        paths = dict(ARTWORK_FILES)
-        paths['wall'] = ASSET_DIR / 'images' / 'Wall_sprite.png'
-        for name, path in paths.items():
+        for name, path in ARTWORK_FILES.items():
             art = PhotoImage(master=canvas, file=str(path))
             size = SPRITE_SIZES[name]
             if name in SPRITE_SOURCE_BOXES:
@@ -1164,6 +1201,10 @@ class TkCanvas:
         self.range_frame_images.clear()
         self.effect_frame_images.clear()
         self.canvas.configure(background=color)
+
+    def shake_field(self, bounds, dx, dy):
+        # Called before the HUD or any other controls have been drawn.
+        self.canvas.move('all', dx, dy)
 
     def world_clip(self, bounds):
         # Interface covers the area outside the viewport before drawing the HUD.
@@ -1197,18 +1238,18 @@ class TkCanvas:
             self._title_photo = PhotoImage(master=self.canvas, data=data, format='PPM')
         self.canvas.create_image(0, 0, image=self._title_photo, anchor='nw')
 
-    def effect_image(self, name, x, y, width, height, *, angle=0, opacity=1.0):
+    def effect_image(self, name, x, y, width, height, *, angle=0, opacity=1.0, flip_x=False):
         size = max(4, round(width / 4) * 4), max(4, round(height / 4) * 4)
         heading = (round(angle / 5) * 5) % 360
         alpha = min(255, round(opacity * 16) * 16)
         if alpha == 0:
             return
-        image = self._effect_photo(name, size, heading, alpha)
+        image = self._effect_photo(name, size, heading, alpha, flip_x)
         self.effect_frame_images.append(image)
         self.canvas.create_image(x, y, image=image)
 
     @lru_cache(maxsize=128)
-    def _effect_photo(self, name, size, angle, opacity):
+    def _effect_photo(self, name, size, angle, opacity, flip_x):
         from tkinter import PhotoImage
 
         try:
@@ -1217,13 +1258,16 @@ class TkCanvas:
             # Keep the texture visible if only Tk's native PNG reader is available.
             source = self.art[name]
             step = 2 if size[0] < source.width() * 0.65 else 1
-            horizontal = -step if 90 < angle < 270 else step
+            horizontal = -step if (90 < angle < 270) != flip_x else step
             return source.subsample(horizontal, step)
         if name not in self.effect_sources:
             original = pygame.image.load(str(ARTWORK_FILES[name]))
             cropped = PygameCanvas._trim_transparent(original, SPRITE_CROP_ALPHA.get(name, 1))
             self.effect_sources[name] = pygame.transform.smoothscale(cropped, SPRITE_SIZES[name])
-        image = _effect_surface(pygame, self.effect_sources[name], size, angle, 255)
+        source = self.effect_sources[name]
+        if flip_x:
+            source = pygame.transform.flip(source, True, False)
+        image = _effect_surface(pygame, source, size, angle, 255)
         if opacity < 255:
             image.fill((255, 255, 255, opacity), special_flags=pygame.BLEND_RGBA_MULT)
         with BytesIO() as data:
@@ -1347,7 +1391,9 @@ class TkCanvas:
         self.canvas.create_image(x - ghost.width() / 2, foot_y - ghost.height(),
                                  image=ghost, anchor='nw')
 
-    def defender_sprite(self, x, foot_y, frame, facing_right):
+    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False):
+        if melee:
+            return self.sprite('defender_melee', x, foot_y, facing_right=not facing_right)
         source = self.art['defender']
         width, height = source.width(), source.height()
         key = frame, facing_right
@@ -1469,6 +1515,25 @@ class TkCanvas:
     def circle(self, x, y, radius, color, outline=None, width=1):
         self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius, fill=color or '',
                                 outline=outline or '', width=width)
+
+    def signal_wave(self, x, y, reach, progress):
+        frame = signal_frame(x, y, reach, progress, (0, 0, WIDTH, HEIGHT))
+        if frame is None:
+            return
+        layer, position = frame
+        self.pixel_effect(layer, *position, *layer.get_size())
+
+    def pixel_effect(self, layer, x, y, width, height):
+        import pygame
+        from tkinter import PhotoImage
+
+        if layer.get_size() != (width, height):
+            layer = pygame.transform.scale(layer, (round(width), round(height)))
+        with BytesIO() as data:
+            pygame.image.save(layer, data, 'effect.png')
+            image = PhotoImage(master=self.canvas, data=data.getvalue(), format='png')
+        self.effect_frame_images.append(image)
+        self.canvas.create_image(x, y, image=image, anchor='nw')
 
     def range_indicator(self, x, y, radius, color):
         from tkinter import PhotoImage

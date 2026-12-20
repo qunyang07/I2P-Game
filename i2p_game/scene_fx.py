@@ -1,0 +1,314 @@
+"""Visual-only scene timing. Gameplay and loot never use this random stream."""
+
+from math import cos, hypot, pi, sin, tau
+from random import Random
+
+from .artwork import SPRITE_SIZES
+from .config import ENEMY_KINDS, FIELD, FIELD2_START_WAVE, SHARK_BOSS_KIND
+from .defender_walk import CYCLE_DISTANCE
+
+
+INTRO_TIME = 1.85
+PAN_TIME = 0.56
+LOSS_SPEED = 0.5
+LOSS_SCENE = PAN_TIME + 1.2 / LOSS_SPEED
+FALL_TIME = 0.86
+BOUNCES = ((0.41, 45), (0.24, 15), (0.14, 5))
+LOSS_END = LOSS_SCENE + FALL_TIME + sum(duration for duration, _ in BOUNCES)
+
+
+# Jump height and stride in world pixels. Larger enemies take heavier steps.
+HOPS = {
+    'bear': (4.5, 28),
+    'small_bear': (6, 32),
+    'niulai': (4, 25),
+    'nailong': (7, 35),
+    'naimouse': (3, pi / 0.14),
+}
+
+
+def enemy_hop(enemy):
+    if not enemy.walking or enemy.stunned or enemy.attack_pose is not None or enemy.is_milk_egg:
+        return 0
+    kind = ENEMY_KINDS[enemy.kind]
+    if kind.boss:
+        return 0
+    height, stride = HOPS[kind.artwork]
+    if enemy.giant:
+        height *= 1.2
+        stride *= 1.25
+    return height * abs(sin(pi * enemy.walk_distance / stride))
+
+
+def night_field(game):
+    return game.night_event if game.mode == 'endless' else game.wave >= FIELD2_START_WAVE
+
+
+def result_offset(age):
+    """Fall from above the window, then trace successively smaller ballistic arcs."""
+    t = max(0, age - LOSS_SCENE)
+    if t < FALL_TIME:
+        return round(-570 * (1 - (t / FALL_TIME) ** 2))
+    t -= FALL_TIME
+    for duration, height in BOUNCES:
+        if t < duration:
+            u = t / duration
+            return round(-4 * height * u * (1 - u))
+        t -= duration
+    return 0
+
+
+class SceneEffects:
+    def __init__(self):
+        self.rng = Random()
+        self.boss_count = 0
+        self.boss_kind = None
+        self.entry_point = None
+        self.intro_age = INTRO_TIME
+        self.strike_in = self.rng.uniform(2.0, 4.5)
+        self.strike_age = 1.0
+        self.bolts = []
+        self.steps = []
+        self.loss_age = 0.0
+
+    def update(self, game, dt, old_position):
+        if game.phase == 'loss':
+            self.loss_age = min(LOSS_END, self.loss_age + dt)
+            self.steps.clear()
+            return
+        if game.phase not in ('combat', 'prepare'):
+            return
+        self.steps = [(x, y, dx, dy, side, age + dt)
+                      for x, y, dx, dy, side, age in self.steps if age + dt < 0.32]
+        x, y = game.player_x, game.player_y
+        dx, dy = x - old_position[0], y - old_position[1]
+        moved = hypot(dx, dy)
+        stride = CYCLE_DISTANCE / 2
+        # Emit at foot strikes, never just because a movement key is held.
+        distance = game.player_walk_distance + stride - 6
+        if moved and game.player_walking and distance % stride < moved:
+            side = 1 if int(distance // stride) % 2 else -1
+            self.steps.append((x, y, dx / moved, dy / moved, side, 0.0))
+
+        if game.phase == 'prepare':
+            self.intro_age = INTRO_TIME
+            self.strike_age = 1.0
+            return
+        self.intro_age = min(INTRO_TIME, self.intro_age + dt)
+        if game.boss_encounters != self.boss_count:
+            self.boss_count = game.boss_encounters
+            boss = next((e for e in reversed(game.enemies) if ENEMY_KINDS[e.kind].boss), None)
+            if boss:
+                self.boss_kind = boss.kind
+                self.entry_point = boss.x, boss.y
+                self.intro_age = 0.0
+        if not night_field(game):
+            self.strike_age = 1.0
+            return
+        self.strike_age += dt
+        self.strike_in -= dt
+        if self.strike_in <= 0 and self.intro_age >= INTRO_TIME:
+            self.strike_age = 0.0
+            self.strike_in = self.rng.uniform(6, 12)
+            self.make_bolts()
+
+    def make_bolts(self):
+        left, top, width, _ = FIELD
+        sign = self.rng.choice((-1, 1))
+        x = left + width // 2 - sign * self.rng.randint(150, 280)
+        path = [(x, top)]
+        for i in range(1, 10):
+            path.append((x + sign * (10 * i + self.rng.randint(-17, 17)), top + i * 19))
+        self.bolts = [path]
+        for index in (2, 5):
+            bx, by = path[index]
+            self.bolts.append([(bx, by), (bx - sign * 21, by + 18),
+                               (bx - sign * 16, by + 24), (bx - sign * 39, by + 47)])
+
+    def draw_lightning(self, draw):
+        t = self.strike_age
+        if t >= 0.55:
+            return
+        # A cool diffuse flash, a weaker afterglow and a short fork near the skyline.
+        intensity = max(0, 1 - t / 0.21) + 0.55 * max(0, 1 - abs(t - 0.25) / 0.3)
+        draw.translucent_rect(*FIELD, '#c4deff', round(65 * intensity))
+        if t < 0.13 or 0.21 < t < 0.29:
+            for index, path in enumerate(self.bolts):
+                for start, end in zip(path, path[1:]):
+                    if not index:
+                        draw.line(start, end, '#91bcef', width=5)
+                    draw.line(start, end, '#ebfbff', width=1 if index else 2)
+
+    def draw_steps(self, draw):
+        for x, y, dx, dy, side, age in self.steps:
+            t = age / 0.32
+            for i in range(5):
+                back = 5 + (8 + i * 2) * t
+                across = side * (6 + (i - 2) * t * 5)
+                px = round(x - dx * back - dy * across)
+                py = round(y - dy * back + dx * across - (3 + i * 2) * 4 * t * (1 - t))
+                size = round((5 if i < 2 else 3) * (1 - t))
+                if size and i < 2:
+                    draw.rect(px, py, size + 2, size, '#c0ad71' if i else '#e3ce94')
+                elif size:
+                    draw.rect(px, py, size, size, '#619346')
+                    draw.rect(px + side * size, py - 1, size, size, '#b5db62')
+
+    @property
+    def motion_time(self):
+        # Only the defeat action runs in slow motion. Camera and panel use real time.
+        return (self.loss_age - PAN_TIME) * LOSS_SPEED
+
+    @property
+    def focus_progress(self):
+        t = min(1, self.loss_age / PAN_TIME)
+        return t * t * (3 - 2 * t)
+
+    def shake(self, draw, game):
+        if game.phase == 'loss' and game.base_hp == 0:
+            t, power = self.motion_time, 6
+        elif game.phase == 'combat':
+            t, power = self.intro_age, 3
+        else:
+            return
+        if 0 <= t < 0.34:
+            amplitude = power * (1 - t / 0.34)
+            draw.shake_field(FIELD, round(amplitude * cos(68 * t)), round(amplitude * sin(93 * t)))
+
+    def draw_entry(self, draw):
+        if self.entry_point is None or self.intro_age >= 0.62:
+            return
+        x, y = self.entry_point
+        t = self.intro_age / 0.62
+        shark = self.boss_kind == SHARK_BOSS_KIND
+        dark, bright = ('#28649a', '#adfcff') if shark else ('#8a4734', '#ffbf6f')
+        for i in range(18):
+            angle = i * tau / 18
+            reach = 20 + (38 + i % 5 * 8) * (1 - (1 - t) ** 2)
+            px = round(x + cos(angle) * reach)
+            py = round(y + sin(angle) * reach * 0.46)
+            lift = round(4 * t * (1 - t) * (15 + i % 4 * 13))
+            size = round((1 - t) * (5 + i % 3))
+            if size:
+                if shark:
+                    draw.polygon([(px - size, py - lift), (px, py - lift - 3 * size),
+                                  (px + size, py - lift), (px, py - lift + size)],
+                                 bright, outline=dark)
+                else:
+                    draw.rect(px, py - lift, size + 2, size, dark)
+                    draw.rect(px, py - lift, size, 2, bright)
+
+    def draw_intro(self, ui):
+        if self.intro_age >= INTRO_TIME or self.boss_kind is None:
+            return
+        draw, t = ui.canvas, self.intro_age
+        shark = self.boss_kind == SHARK_BOSS_KIND
+        accent, shadow = ('#64e4ff', '#123f63') if shark else ('#ff945c', '#612336')
+        center = FIELD[0] + FIELD[2] // 2
+        # Slide the plate and its name together below the health bars, clear of the minimap.
+        travel = max(0, 1 - t / 0.32) ** 3 - max(0, 1 - (INTRO_TIME - t) / 0.28) ** 3
+        x, y = center - round(travel * 640), FIELD[1] + 86
+        ui.pixel_frame((x - 188, y - 31, 376, 62), '#101e2a', accent, step=7, rim=2)
+        for sign in (-1, 1):
+            for i in range(3):
+                edge = x + sign * (165 + i * 10)
+                draw.polygon([(edge, y - 9), (edge + sign * 6, y - 9),
+                              (edge + sign, y), (edge + sign * 6, y + 9),
+                              (edge, y + 9), (edge - sign * 6, y)],
+                             accent if int(t * 9) % 3 == i else shadow)
+        ui.label(x, y - 14, '首領來襲', 'BOSS INCOMING', 13, accent, 'center')
+        ui.label(x, y + 9, *ENEMY_KINDS[self.boss_kind].name, 22, '#fff6dc', 'center')
+
+    def camera_target(self, game):
+        x, y = game.player_x, game.player_y
+        if game.phase in ('loss', 'score_entry') and game.base_hp == 0:
+            ease = self.focus_progress
+            x += (game.base[0] - x) * ease
+            y += (game.base[1] - y) * ease
+        return x, y
+
+    def focus_loss(self, draw, game, camera):
+        if game.phase not in ('loss', 'score_entry') or not hasattr(draw, 'focus_field'):
+            return
+        # Aim above the ground anchor, at the body or the explosion's center.
+        if game.base_hp == 0:
+            x, y = game.base
+            zoom = 2.0
+        else:
+            x, y = game.player_x, game.player_y
+            zoom = 2.5
+        y -= 30
+        if camera is not None:
+            x, y = camera.to_screen(x, y)
+        draw.focus_field(FIELD, (x, y), 1 + (zoom - 1) * self.focus_progress)
+
+    def draw_ruins(self, draw, x, y):
+        draw.circle(x, y, 45, '#3d3438', outline='#251f2a', width=3)
+        for i in range(25):
+            px = x + round(44 * cos(i * 2.4) * (i / 25) ** 0.5)
+            py = y + round(33 * sin(i * 2.4) * (i / 25) ** 0.5)
+            draw.rect(px - 8, py - 4, 16, 9, '#78605a' if i % 3 else '#ac5337', outline='#241e25')
+            draw.rect(px - 6, py - 3, 11, 2, '#da8b56' if i % 3 else '#ffca70')
+
+    def draw_explosion(self, ui, x, y):
+        draw = ui.canvas
+        t = self.motion_time
+        if not 0 <= t < 1.0:
+            return
+        # Layer staggered, notched fireballs over drifting smoke.
+        for i in range(9):
+            u = t - i * 0.028
+            if not 0 <= u < 0.74:
+                continue
+            px = x + round(cos(i * 2.4) * 12 * i ** 0.5)
+            py = y + round(sin(i * 2.4) * 24 - u * 65)
+            r = round((24 + i % 3 * 6) * min(1, u * 10) * (1 - (u / 0.74) ** 2))
+            colors = (('#853426', '#ff7026', '#ffe35c', '#fff9c8') if u < 0.32
+                      else ('#312735', '#5a4141', '#98604b') if u < 0.46 else ('#493c48', '#736572'))
+            for j, color in enumerate(colors):
+                s = round(r * (1 - j * 0.24))
+                if s > 1:
+                    ui.pixel_box((px - s, py - s + j * 2, s * 2, s * 2), color, max(1, s // 3))
+        for i in range(28):
+            angle = tau * i / 28
+            u = t * (1 + i % 4 * 0.17)
+            if u >= 1:
+                continue
+            reach = (60 + i % 5 * 15) * (1 - (1 - u) ** 2)
+            px = x + round(cos(angle) * reach)
+            py = y + round(sin(angle) * reach * 0.55 - 250 * u * (1 - u))
+            size = max(1, round((4 + i % 5) * (1 - u)))
+            draw.rect(px, py, size, size, '#ffd56b' if i % 2 else '#ad5439',
+                      outline='#5a2c29' if size > 4 else None)
+
+    def draw_fallen_defender(self, draw, game):
+        # Recoil into a short arc, land on one side and shed blue pixels.
+        x, y = game.player_x, game.player_y
+        t = max(0, self.motion_time)
+        left, top, field_width, _ = game.field
+        right = left + field_width
+        side = -1 if game.player_facing_right else 1
+        if x < left + 66 or x > right - 66:
+            side = 1 if x < left + 66 else -1
+        # Reserve room for the rotated sprite and its arc during the camera push.
+        # Move only the visual anchor, never the player's actual world position.
+        x += (max(left + 36, min(right - 36, x)) - x) * self.focus_progress
+        y += max(0, top + 110 - y) * self.focus_progress
+        u = min(1, t / 0.58)
+        angle = 88 * u * u * (3 - 2 * u)
+        lift = 4 * u * (1 - u) * 21
+        if 0.58 < t < 0.79:
+            lift = 5 * sin(pi * (t - 0.58) / 0.21)
+        width, height = SPRITE_SIZES['defender']
+        cx = x + side * 20 * u
+        cy = y + 7 - (height * cos(angle * pi / 180) + width * sin(angle * pi / 180)) / 2 - lift
+        draw.rect(cx - 15 - 8 * u, y + 2, 30 + u * 16, 5, '#244249')
+        draw.effect_image('defender', cx, cy, width, height, angle=side * angle,
+                          flip_x=game.player_facing_right, opacity=1 - 0.5 * max(0, min(1, (t - 0.8) / 0.4)))
+        if 0.58 <= t < 1.18:
+            v = (t - 0.58) / 0.6
+            for i in range(12):
+                px = cx + (i - 5.5) * (6 + v * 4)
+                py = y - (16 + i % 5 * 8) * v - 10 * sin(v * pi)
+                size = max(1, round((5 + i % 2) * (1 - v)))
+                draw.rect(round(px), round(py), size, size, '#a8efff' if i % 2 else '#55b4ff')

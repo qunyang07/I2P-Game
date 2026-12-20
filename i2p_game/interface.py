@@ -15,7 +15,7 @@ from .config import (
     DEFENSES, DOG_EFFECT_DURATION, ENEMY_KINDS, FIELD, GOLD, GREEN, HARD_WAVES, HEIGHT,
     MAX_BASE_HP, MAX_CONTROLS_PER_ENEMY, MILK_EGG_HATCH_TIME, MILK_EGG_HP_RATIO, MILK_EGG_INTERVAL, MUTED,
     NAIMOUSE_KIND,
-    PADS, PANEL, FIELD2_START_WAVE, PLAYER_MELEE_COOLDOWN,
+    PADS, PANEL, PLAYER_MELEE_COOLDOWN, PLAYER_RADIUS,
     PLAYER_RANGED_RANGE,
     PURPLE, RED, REPAIR_HP, SHARK_BOSS_KIND, SIDE, TEXT, WIDTH,
     UPGRADE_COSTS, standard_boss_hp,
@@ -31,6 +31,7 @@ from .game import Game
 from .geometry import distance, inside
 from .leaderboard import SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable
 from .resource_icons import draw_resource_icon
+from .scene_fx import LOSS_END, LOSS_SCENE, SceneEffects, enemy_hop, night_field, result_offset
 from .shark_attacks import SHARK_ATTACK_NAMES, SharkDash
 from .shark_fx import draw_shark_attack
 
@@ -78,10 +79,12 @@ COURTYARD_STONES = tuple(
 
 
 class Interface:
-    def __init__(self, canvas, *, leaderboard=None):
+    def __init__(self, canvas, *, leaderboard=None, melee_sound=None):
+        self.melee_sound = melee_sound
         self.slot_numbers = []
         self.canvas = canvas
         self.combat_fx = CombatEffects(canvas)
+        self.scene = SceneEffects()
         self.battle_camera = None
         self.game = Game()
         self.leaderboard = leaderboard if leaderboard is not None else Leaderboard()
@@ -501,7 +504,18 @@ class Interface:
         if not self.developer_open and self.tutorial_allows(TUTORIAL_UPGRADE):
             self.game.upgrade_tower()
 
+    def stop_melee_sound(self):
+        if self.melee_sound is not None:
+            self.melee_sound.fadeout(45)
+
+    def perform_melee(self):
+        if self.game.manual_attack() and self.melee_sound is not None:
+            self.stop_melee_sound()
+            self.melee_sound.play()
+
     def reset_session_controls(self):
+        self.stop_melee_sound()
+        self.scene = SceneEffects()
         self.recorded_score_id = None
         self.keys.clear()
         self.fire_held = False
@@ -635,6 +649,7 @@ class Interface:
         self.game.advance_wave()
 
     def title(self):
+        self.stop_melee_sound()
         self.keys.clear()
         self.back_to_mode_selection()
         self.game.phase = 'title'
@@ -830,6 +845,7 @@ class Interface:
             self.game.demolish_tower(index)
 
     def pause(self):
+        self.stop_melee_sound()
         self.release_pointer()
         if self.game.phase in ('combat', 'prepare'):
             self.before_pause = self.game.phase
@@ -837,6 +853,7 @@ class Interface:
             self.focus_paused = False
 
     def focus_lost(self):
+        self.stop_melee_sound()
         self.release_pointer()
         if self.demolition_request is not None:
             self.cancel_demolition()
@@ -859,6 +876,8 @@ class Interface:
             self.resume()
 
     def key_down(self, key):
+        if self.game.phase == 'loss' and self.scene.loss_age < LOSS_END:
+            return
         editing_name = self.score_input_bounds is not None
         if editing_name and key not in ('tab', 'enter', 'escape', 'backspace',
                                        'shift', 'left shift', 'right shift'):
@@ -977,7 +996,7 @@ class Interface:
             elif key == 'q':
                 self.cycle_game_speed()
             elif phase == 'combat' and key == 'space':
-                self.game.manual_attack()
+                self.perform_melee()
             elif phase == 'prepare':
                 if key == 'backspace':
                     self.start_next_wave()
@@ -1122,7 +1141,8 @@ class Interface:
 
     def endless_camera(self):
         game = self.game
-        return Camera.follow(FIELD, game.field, game.player_x, game.player_y, self.endless_zoom)
+        zoom_out = self.endless_zoom * (1 - self.scene.focus_progress)
+        return Camera.follow(FIELD, game.field, *self.scene.camera_target(game), zoom_out)
 
     def scroll_endless_zoom(self, steps):
         if (self.game.mode == 'endless' and self.game.phase in ('combat', 'prepare')
@@ -1204,7 +1224,7 @@ class Interface:
                 self.fire_held = True
                 self.game.fire_player(world_point)
             else:
-                self.game.manual_attack()
+                self.perform_melee()
             return
         if self.game.phase == 'prepare':
             x, y = world_point
@@ -1261,7 +1281,11 @@ class Interface:
         dy = int('s' in keys) - int('w' in keys)
         base_hp = self.game.base_hp
         if not self.developer_open:
+            old_position = self.game.player_x, self.game.player_y
             self.game.update(frame_dt, dx, dy, time_scale=self.game_speed)
+            if self.game.phase == 'loss' and self.scene.loss_age == 0:
+                self.stop_melee_sound()
+            self.scene.update(self.game, frame_dt, old_position)
         if self.game.phase not in ('combat', 'prepare', 'upgrade'):
             self.developer_open = False
             self.developer_placing_enemy = False
@@ -1298,7 +1322,7 @@ class Interface:
     def draw_field(self, camera=None):
         draw, game = self.canvas, self.game
         endless_mode = game.mode == 'endless'
-        rainy = bool(game.night_event) if camera is not None else game.wave >= FIELD2_START_WAVE
+        rainy = night_field(game)
         background = 'field2' if rainy else 'field1'
         origin = FIELD[0] + 1, FIELD[1] + 1
         if camera is None:
@@ -1334,17 +1358,25 @@ class Interface:
                     self.draw_slot_number(x, y, str(index + 1), 17, MUTED)
                 else:
                     self.draw_slot_number(x, y - 13, str(index + 1), 12, GOLD)
+        # The pulse travels across the ground, below labels, buildings and actors.
+        for effect in game.attack_effects:
+            if effect.style == 'stop_wave':
+                self.combat_fx.draw(effect)
         if self.defender_visible():
-            draw.circle(game.player_x, game.player_y, 15, '#224e68', outline=BLUE, width=2)
+            draw.circle(game.player_x, game.player_y, PLAYER_RADIUS, '#224e68', outline=BLUE, width=2)
         self.draw_slot_numbers()
-        if isinstance(draw, WorldCanvas) and draw.text_camera is not None:
+        if (isinstance(draw, WorldCanvas) and draw.text_camera is not None
+                and game.phase not in ('loss', 'score_entry')):
             self.draw_damage_numbers(camera)
         if game.dev_invincible:
             self.draw_invincibility_shield((base_x, base_y - 2), 58)
-        draw.sprite('auditorium_logo', base_x, base_y + 40)
-        self.pixel_meter(base_x - 53, base_y - BASE_RADIUS - 14,
-                         106, 14, game.base_hp / MAX_BASE_HP,
-                         AUDITORIUM_METER, segments=6)
+        if game.base_hp == 0 and self.scene.motion_time >= 0.12:
+            self.scene.draw_ruins(draw, base_x, base_y)
+        else:
+            draw.sprite('auditorium_logo', base_x, base_y + 40)
+            self.pixel_meter(base_x - 53, base_y - BASE_RADIUS - 14,
+                             106, 14, game.base_hp / MAX_BASE_HP,
+                             AUDITORIUM_METER, segments=6)
         for index, (x, y) in enumerate(self.visible_pads()):
             tower = game.towers[index]
             focused = (game.phase == 'prepare' and self.prepare_focus_area == 'pad'
@@ -1429,7 +1461,8 @@ class Interface:
         owner = id(tower)
         draw.sprite(defense.artwork, pose_x, pose_y + 22, slot_owner=owner)
         level = str(tower.upgrade_level)
-        label_x, label_y = x + 17, y - 17
+        # Keep the level badge clear of the wall's printed banner and seal.
+        label_x, label_y = (x + 28, y - 26) if defense.mode == 'wall' else (x + 17, y - 17)
         badge_width = badge_height = 16
         if self.battle_camera is not None and self.battle_camera.scale < 1:
             badge_width = max(16, (7 * len(level) + 4) / self.battle_camera.scale)
@@ -1442,10 +1475,7 @@ class Interface:
             self.text(x, y, 'X', 21, RED, 'center')
         if defense.mode == 'wall' and tower.max_hp:
             self.bar(x - 24, y + 23, 48, 4, tower.hp / tower.max_hp, RED)
-        if tower.effect > 0 and defense.mode == 'stun':
-            self.combat_fx.ring((x, y + 9), 29, '#f5b96a', gap=0.16, width=2)
-        elif (tower.effect > 0 and defense.mode == 'dog'
-              and self.game.phase == 'combat'):
+        if tower.effect > 0 and defense.mode == 'dog' and self.game.phase == 'combat':
             self.combat_fx.bark(pose_x, pose_y, tower.effect / DOG_EFFECT_DURATION)
         if tower.wait > 0 and tower.wait_total > 0:
             self.cooldown_ring(x, y, 27.5,
@@ -1454,7 +1484,9 @@ class Interface:
     def draw_entities(self, camera=None):
         draw, game = self.canvas, self.game
         for effect in game.attack_effects:
-            if effect.style in GROUND_EFFECTS:
+            if effect.style in GROUND_EFFECTS and effect.style != 'stop_wave':
+                if effect.style == 'defeat' and camera and not camera.contains(*effect.origin, margin=80):
+                    continue
                 self.combat_fx.draw(effect)
         for wave in game.active_crack_waves():
             draw_crack_wave(draw, wave)
@@ -1496,6 +1528,8 @@ class Interface:
                     draw.range_indicator(x, y, reach, '#ffffff')
                 self.draw_tower(x, y, tower)
         self.draw_slot_numbers()
+        if game.phase == 'combat':
+            self.scene.draw_entry(draw)
         for enemy in game.enemies:
             kind = ENEMY_KINDS[enemy.kind]
             x, y, radius = enemy.x, enemy.y, enemy.radius
@@ -1556,9 +1590,9 @@ class Interface:
                 if enemy.giant:
                     artwork = f'giant_{artwork}'
                     sprite_foot = pose_y + ENEMY_FOOT_OFFSET * endless.GIANT_SIZE
-                if enemy.kind == NAIMOUSE_KIND and enemy.walking and enemy.attack_pose is None:
-                    sprite_foot -= 3 * abs(sin(enemy.walk_distance * 0.14))
-                sprite_top = draw.sprite(artwork, pose_x + kick_x, sprite_foot + kick_y, flash=flash)
+                lift = enemy_hop(enemy)
+                sprite_top = draw.sprite(artwork, pose_x + kick_x, sprite_foot + kick_y - lift, flash=flash)
+                sprite_top += lift
             sprite_top -= kick_y  # Keep health bars and status lamps steady.
             if enemy.knockback_effect > 0:
                 icon_x = (x - radius - 25 if x > game.base[0]
@@ -1604,6 +1638,24 @@ class Interface:
             self.bar(frog.x - 10, top - 5, 20, 4, frog.hp / frog.max_hp, GREEN, border=1)
         for projectile in game.projectiles:
             self.combat_fx.projectile(projectile)
+        self.scene.draw_steps(draw)
+        fallen = game.phase in ('loss', 'score_entry') and game.base_hp > 0 and game.player_hp == 0
+        if fallen:
+            self.scene.draw_fallen_defender(draw, game)
+        else:
+            self.draw_defender()
+        if game.phase in ('loss', 'score_entry'):
+            if game.base_hp == 0:
+                self.scene.draw_explosion(self, *game.base)
+            return
+        for effect in game.attack_effects:
+            if effect.style not in GROUND_EFFECTS:
+                self.combat_fx.draw(effect)
+        if not isinstance(draw, WorldCanvas) or draw.text_camera is None:
+            self.draw_damage_numbers(camera)
+
+    def draw_defender(self):
+        draw, game = self.canvas, self.game
         x, y = game.player_x, game.player_y
         pose_x, pose_y = posed_position(x, y, game.player_attack_pose)
         sprite_top = pose_y - 77  # Defender sprite is 84 px tall with a 7 px foot offset.
@@ -1614,18 +1666,22 @@ class Interface:
             if egg_y < y:
                 self.draw_player_egg(egg_x, egg_y)
         if self.defender_visible():
-            frame = defender_frame_at(game.player_walk_distance) if game.player_walking else None
-            sprite_top = draw.defender_sprite(pose_x, pose_y + 7, frame, game.player_facing_right)
+            melee = game.melee_flash > 0 and game.phase in ('combat', 'pause', 'upgrade')
+            frame = defender_frame_at(game.player_walk_distance) if game.player_walking and not melee else None
+            # Align the center of the planted feet, not the extended palm.
+            offset = (4 if game.player_facing_right else -4) if melee else 0
+            top = draw.defender_sprite(pose_x + offset, pose_y + 7, frame,
+                                       game.player_facing_right, melee=melee)
+            if not melee:
+                sprite_top = top
         for egg_x, egg_y in eggs:
             if egg_y >= y:
                 self.draw_player_egg(egg_x, egg_y)
+        if game.phase not in ('loss', 'score_entry'):
+            for energy, left in game.pickup_pulses.items():
+                self.combat_fx.pickup(pose_x, pose_y, energy, left)
         self.bar(pose_x - 21, sprite_top - 7, 42, 5,
                  game.player_hp / game.max_player_hp, BLUE, border=1)
-        for effect in game.attack_effects:
-            if effect.style not in GROUND_EFFECTS:
-                self.combat_fx.draw(effect)
-        if not isinstance(draw, WorldCanvas) or draw.text_camera is None:
-            self.draw_damage_numbers(camera)
 
     def draw_damage_numbers(self, camera):
         for number in self.game.damage_numbers:
@@ -1663,6 +1719,8 @@ class Interface:
         draw.rect(x - 1, y - 1, 3, 3, color, outline='#172527')
 
     def defender_visible(self):
+        if self.game.phase in ('loss', 'score_entry'):
+            return self.game.player_hp > 0
         wait = self.game.hurt_wait
         return wait <= 0 or int(wait * 24) % 2 == 0
 
@@ -1706,6 +1764,11 @@ class Interface:
         else:
             self.draw_field()
             self.draw_entities()
+        self.scene.focus_loss(draw, game, self.battle_camera)
+        self.scene.shake(draw, game)
+        if game.phase == 'combat':
+            self.scene.draw_lightning(draw)
+            self.scene.draw_intro(self)
         self.cover_outside_field()
 
     def living_bosses(self):
@@ -1801,8 +1864,22 @@ class Interface:
         accent, background = (PURPLE, '#2b2140') if energy else (GOLD, '#382918')
         self.pixel_frame((x, 26, 82, 54), background, accent)
         self.label(x + 9, 38, *title, 12, MUTED)
-        draw_resource_icon(self.canvas, x + 16, 60, energy=energy, scale=1.5)
-        self.text(x + 51, 60, str(amount), 24, accent, 'center')
+        left = (0 if self.game.phase in ('loss', 'score_entry')
+                else self.game.pickup_pulses.get(energy, 0))
+        # Use a few discrete scales so bursts of pickups reuse the cached pixel art.
+        step = round(3 * left)
+        if step:
+            glow = ('#50366c', '#8752bb', '#bb79f3') if energy else ('#70471c', '#b97520', '#ffc84a')
+            self.pixel_box((x + 3, 47, 27, 27), glow[step - 1], 7)
+            accent = self.brighten_color(accent, step * 0.22)
+        draw_resource_icon(self.canvas, x + 16, 60, energy=energy, scale=1.5 + step * 0.1)
+        if step:
+            self.combat_fx.glint(x + 27, 51, step + 1, accent)
+        lift = round(5 * left * sin(1.5 * pi * (1 - left)))
+        digits = str(amount)
+        # Reserve room for the enlarged gear, including four-digit Endless totals.
+        size = min(24, 68 // len(digits))
+        self.text(x + 52, 60 - lift, digits, size, accent, 'center')
 
     def draw_hud(self):
         draw, game = self.canvas, self.game
@@ -2015,7 +2092,7 @@ class Interface:
         if energy is None:
             self.text(x + 11, y, str(parts), 14, BG if primary else GOLD, 'w')
             return
-        self.text(x + 23, y, str(parts), 14, BG if primary else GOLD, 'e')
+        self.text(x + 28, y, str(parts), 14, BG if primary else GOLD, 'e')
         draw_resource_icon(self.canvas, x + 43, y, energy=True)
         self.text(x + 71, y, str(energy), 14, BG if primary else PURPLE, 'e')
 
@@ -2164,34 +2241,52 @@ class Interface:
                    'WASD Move · Space/RMB Melee · Esc Pause', 15, MUTED, 'center')
 
     def draw_help(self):
-        self.overlay(176, 119, 800, 492)
-        self.label(210, 162, '新手指引與操作說明', 'New player guide', 27)
-        rows = (
-            ('[Tab] ／ [Shift+Tab] 切換按鈕，[Enter] 選取。[W][A][S][D] 移動。',
-             '[Tab] / [Shift+Tab] focus buttons, [Enter] selects, and [W][A][S][D] move.'),
-            ('一般模式自動遠射，按 [Space] 或在場地按 [左鍵]、[右鍵] 近戰。',
-             'Standard autofires. Use [Space] or either mouse button on the field for melee.'),
-            ('無限模式按住 [左鍵] 射擊，按 [Space] 或在場地按 [右鍵] 近戰。',
-             'In Endless, hold [LMB] to fire. Use [Space] or right-click the field for melee.'),
-            ('零件與能量會飛向靠近的玩家，掉落物閃爍時快去撿取。',
-             'Nearby parts and energy fly to you. Pick up drops when they start flashing.'),
-            ('備戰時用 [↑][↓] 選塔種、[←][→] 選塔位，[Enter] 或 [1]–[5] 建造，[Delete] 拆除。',
-             'In prep: [↑][↓] defense, [←][→] pad, [Enter] / [1]–[5] build, [Delete] dismantle.'),
-            ('紅綠燈暈眩群敵；圍牆擋路但會被打壞；成功湖淹一隻敵人。', 'Traffic light stuns groups; walls block and break; Cheng Kung Lake drowns one enemy.'),
-            ('牛排範圍攻擊並擊退敵人；奶蛋發射器遠攻並波及附近敵人。', 'Steak attacks and knocks back nearby enemies; egg launcher fires far and splashes.'),
-            ('[R] 修禮堂（每波多花 1 個零件），[U] 升級設施，[Backspace] 開始下一波。',
-             '[R] repair (+1 part per wave), [U] upgrade a defense, [Backspace] start next wave.'),
-            ('熊耐打近攻；小熊會衝刺；牛來會發射紅色光彈。',
-             'Bear is tough and melee. Small bears dash. Niulai fires red bolts.'),
-            ('奶龍血量中等、移動快，會追擊玩家並造成中高傷害；第二波開始出現。', 'From wave 2, Nailong has medium HP, chases you quickly, and hits hard.'),
-            ('奶鼠會下紅色奶蛋。金色進度條滿時孵出克隆體，擊倒克隆體不掉資源。',
-             'Break red eggs before the gold bar fills. Naimouse clones drop no resources.'),
-            ('一般模式擊敗最終 Boss 獲勝。兩種模式都在任一血條歸零時結束。',
-             'Defeat the final boss to win Standard. The run ends if either HP bar reaches zero.'),
-        )
-        for index, row in enumerate(rows):
-            self.draw_key_hint(210, 203 + index * 29, *row, 15, MUTED)
-        self.button(476, 548, 200, 42, ('返回主界面', 'Back to main screen'), self.title)
+        self.overlay(68, 35, 1016, 650)
+        self.label(104, 84, '操作說明', 'Controls', 30)
+        self.button(854, 62, 194, 44, ('返回主選單', 'Main menu'), self.title,
+                    BLUE, True, hotkey='Esc')
+        self.canvas.rect(575, 130, 2, 516, FRAME_EDGE)
+
+        def section(x, y, heading, accent, rows):
+            self.label(x, y, *heading, 20, accent)
+            self.canvas.rect(x, y + 17, 448, 2, accent)
+            for index, (zh, en, keys_zh, keys_en) in enumerate(rows):
+                row_y = y + 42 + index * 36
+                self.label(x, row_y, zh, en, 16, TEXT)
+                self.draw_key_hint(x + 181, row_y, keys_zh, keys_en, 15, MUTED)
+
+        section(104, 144, ('移動與戰鬥', 'Movement and combat'), GOLD, (
+            ('移動守衛', 'Move', '[W][A][S][D]', '[W][A][S][D]'),
+            ('拾取零件與能量', 'Collect drops', '走近掉落物', 'Walk near drops'),
+            ('兩種模式近戰', 'Melee (both modes)', '[Space] 或在場上按右鍵', '[Space] or right-click the field'),
+            ('一般模式近戰', 'Standard melee', '也可在場上按左鍵', 'Left-click also works'),
+            ('一般模式射擊', 'Standard shooting', '自動射擊，不用按鍵', 'Automatic'),
+            ('無限模式射擊', 'Endless shooting', '滑鼠瞄準，點擊或按住左鍵', 'Aim, then click or hold [LMB]'),
+            ('無限模式縮放', 'Endless zoom', '滾輪上滑放大，下滑縮小', 'Wheel up / down to zoom in / out'),
+            ('角色升級時選技能', 'Choose an upgrade', '按 [1] 至 [3] 或點選卡片', '[1] to [3] or click a card'),
+        ))
+        section(600, 144, ('備戰與建造', 'Preparation and building'), GOLD, (
+            ('選擇塔位', 'Select a pad', '[←][→]、[P] 或點選塔位', '[←][→], [P] or click a pad'),
+            ('解鎖塔位', 'Unlock a pad', '點選有鎖頭的塔位', 'Click a locked pad'),
+            ('選設施並建造', 'Select and build', '[↑][↓] 選設施，再按 [Enter]', '[↑][↓] select, [Enter] builds'),
+            ('直接建造', 'Quick build', '按 [1] 至 [5] 或點右側設施', '[1] to [5] or click a defense'),
+            ('升級設施', 'Upgrade a defense', '選好塔位後按 [U]', 'Select its pad and press [U]'),
+            ('拆除設施', 'Dismantle', '選好塔位後按 [Delete] 並確認', '[Delete] on pad, then confirm'),
+            ('修復大禮堂', 'Repair auditorium', '[R]', '[R]'),
+            ('開始下一波', 'Start next wave', '[Backspace]', '[Backspace]'),
+        ))
+        section(104, 480, ('遊戲控制', 'Game controls'), GREEN, (
+            ('切換倍速', 'Change speed', '[Q]  1× / 1.5× / 2×', '[Q]  1× / 1.5× / 2×'),
+            ('暫停或繼續', 'Pause or resume', '[Esc]', '[Esc]'),
+            ('重新開始', 'Restart', '在暫停或結算畫面按 [R]', '[R] on pause or results screen'),
+            ('開啟操作說明', 'Open controls', '在主選單按 [H]', '[H] on the main menu'),
+        ))
+        section(600, 480, ('選單操作', 'Menus'), GREEN, (
+            ('下一個按鈕', 'Next button', '[Tab]', '[Tab]'),
+            ('上一個按鈕', 'Previous button', '[Shift] + [Tab]', '[Shift] + [Tab]'),
+            ('確認選擇', 'Confirm', '[Enter] 或點選按鈕', '[Enter] or click the button'),
+            ('返回或取消', 'Back or cancel', '[Esc]', '[Esc]'),
+        ))
 
     @staticmethod
     def relative_range(pixels):
@@ -2511,30 +2606,29 @@ class Interface:
             return
         lessons = (
             (('移動守衛', 'Move the defender'), ('W', 'A', 'S', 'D'),
-             ('按任一移動鍵，讓框住的守衛走一步。', 'Press any movement key to move the highlighted defender.'),
-             ('守住禮堂，並照顧左上方顯示的守衛生命。', 'Protect the auditorium and keep the defender alive.')),
-            (('近戰與遠程攻擊', 'Melee and ranged attacks'), ('SPACE', 'LMB', 'RMB'),
-             ('靠近亮框內的熊，按 [Space] 或在場地按 [左鍵]、[右鍵] 近戰。',
-              'Approach the bear. Use [Space] or either mouse button on the field for melee.'),
-             ('正式戰鬥時，守衛也會自動朝附近的敵人射擊。', 'During live waves, the defender also fires at nearby enemies automatically.')),
-            (('收集兩種資源', 'Collect both resources'), ('W', 'A', 'S', 'D'),
-             ('走向亮框內的掉落物，收集金色零件和紫色能量。', 'Walk toward the highlighted gold parts and purple energy.'),
-             ('靠近後會自動吸取，數量會顯示在畫面右上方。', 'Drops fly to you when you get close. Their totals appear at the top.')),
-            (('選擇建造點', 'Choose a build pad'), ('←', '→'),
-             ('點擊場上有編號的空位，或按 [←][→] 切換。', 'Click a numbered empty pad or use [←][→] to switch.'),
-             ('已補足練習資源。框線指出目前要操作的位置。', 'Practice resources are ready. The bright corners mark the current target.')),
+             ('按 [W] 往上、[S] 往下、[A] 往左、[D] 往右。', 'Press [W] for up, [S] for down, [A] for left or [D] for right.'),
+             ('按住按鍵持續移動，同時按兩個方向可斜走。', 'Hold a key to keep moving. Combine two directions to move diagonally.')),
+            (('近戰攻擊', 'Melee attack'), ('SPACE', 'RMB'),
+             ('走近亮框內的熊，按 [Space] 或在場上按右鍵攻擊。', 'Move close to the highlighted bear. Press [Space] or right-click the field.'),
+             ('一般模式也可按左鍵近戰。無限模式則用左鍵射擊。', 'Left-click for melee in Standard or to shoot in Endless.')),
+            (('拾取零件與能量', 'Collect parts and energy'), ('W', 'A', 'S', 'D'),
+             ('走向亮框內的金色齒輪和紫色水晶，兩種都要撿。', 'Walk toward both highlighted drops, the gold gear and the purple crystal.'),
+             ('靠近就會自動拾取，不用點擊。', 'Move close to collect them automatically. No click needed.')),
+            (('選擇塔位', 'Select a pad'), ('←', '→', 'P'),
+             ('點選場上有編號的空塔位。', 'Click an empty numbered pad on the field.'),
+             ('也可按 [←][→] 切換塔位，或按 [P] 選下一個。', 'Use [←][→] to switch pads or press [P] for the next one.')),
             (('建造防禦設施', 'Build a defense'), ('2', 'ENTER'),
-             ('點右側亮框內的「施工圍牆」，或按 [2] 建造。', 'Click the highlighted Construction wall button or press [2].'),
-             ('用 [↑][↓] 選擇其他設施，按 [Enter] 確認。停在選項上可看效果。', 'Use [↑][↓] to choose another defense and [Enter] to build. Hover to see details.')),
-            (('升級建好的設施', 'Upgrade a defense'), ('U',),
-             ('選中已建好的設施，再點右側亮框或按 [U] 升級。', 'Select the built defense, then click the highlighted button or press [U].'),
-             ('升級會消耗零件與能量，效果依設施種而異。', 'Upgrades cost parts and energy. Their benefits depend on the defense.')),
+             ('按 [2] 或點右側亮框內的「施工圍牆」來建造。', 'Press [2] or click the highlighted Construction wall button on the right.'),
+             ('也可按 [↑][↓] 選擇設施，再按 [Enter] 建造。', 'You can also select a defense with [↑][↓] and build it with [Enter].')),
+            (('升級設施', 'Upgrade a defense'), ('U',),
+             ('選取剛建好設施的塔位，再按 [U] 升級。', 'Select the pad you just built on and press [U] to upgrade.'),
+             ('也可點右側亮框內的升級按鈕。', 'You can also click the highlighted upgrade button on the right.')),
             (('修復大禮堂', 'Repair the auditorium'), ('R',),
-             ('禮堂耐久已降低供練習。點右側亮框或按 [R] 修復。', 'The auditorium needs a practice repair. Click the highlighted button or press [R].'),
-             ('修復費用每波增加 1 個零件。實戰中，紅光表示禮堂受傷。', 'Repairs cost 1 more part per wave. Red edges warn you when the auditorium takes damage.')),
-            (('開始正式第一波', 'Start the first live wave'), ('BACKSPACE',),
-             ('點右側亮框或按 [Backspace]，從頭開始正式遊戲。', 'Click the highlighted button or press [Backspace] to start a fresh run.'),
-             ('戰鬥中可按 [Q] 切換倍速、[Esc] 暫停。擊倒敵人可累積經驗。', '[Q] changes speed, [Esc] pauses, and defeating enemies earns experience.')),
+             ('備戰時按 [R] 修復大禮堂。', 'Press [R] during preparation to repair the auditorium.'),
+             ('也可點右側亮框內的「修理禮堂」。', 'You can also click the highlighted Repair auditorium button on the right.')),
+            (('開始第一波', 'Start wave 1'), ('BACKSPACE',),
+             ('按 [Backspace] 或點右下方亮框按鈕，結束教學並開始第一波。', 'Press [Backspace] or click the highlighted button to leave the tutorial and start wave 1.'),
+             ('按 [Q] 切換倍速，按 [Esc] 暫停或繼續。', 'Use [Q] to change speed and [Esc] to pause or resume.')),
         )
         step = self.tutorial_step
         self.tutorial_shown_step = step
@@ -2553,7 +2647,7 @@ class Interface:
             self.text(right - width / 2, 138, key, 13, GOLD, 'center')
             right -= width + 6
         self.draw_key_hint(58, 163, *instruction, 15, TEXT)
-        self.draw_key_hint(58, 184, *hint, 13, MUTED)
+        self.draw_key_hint(58, 189, *hint, 13, MUTED)
         status = ('已完成', 'Complete') if completed else ('未完成', 'Incomplete')
         self.label(792, 204, *status, 13, GREEN if completed else MUTED, 'e')
 
@@ -2571,34 +2665,34 @@ class Interface:
                         selected_outline=True)
             self.label(x + 104, 434, *upgrade.description, 15, color, 'center')
 
-    def draw_result(self, victory):
+    def draw_result(self, victory, offset=0):
         game = self.game
         endless_mode = game.mode == 'endless'
-        self.overlay(307, 213, 538, 344 if endless_mode else 294)
+        self.overlay(307, 213 + offset, 538, 344 if endless_mode else 294)
         if victory:
-            self.label(576, 271, '防守成功', 'Auditorium secured', 35, GREEN, 'center')
-            self.label(576, 321, '成功擊敗最終 Boss 並守住大禮堂。', 'The final boss is defeated; the auditorium is safe.', 17, MUTED, 'center')
+            self.label(576, 271 + offset, '防守成功', 'Auditorium secured', 35, GREEN, 'center')
+            self.label(576, 321 + offset, '成功擊敗最終 Boss 並守住大禮堂。', 'The final boss is defeated; the auditorium is safe.', 17, MUTED, 'center')
         else:
-            self.label(576, 271, '防守失敗', 'Defense failed', 35, RED, 'center')
-            self.label(576, 321, *game.loss_reason, 17, MUTED, 'center')
+            self.label(576, 271 + offset, '防守失敗...', 'Defense failed...', 35, RED, 'center')
+            self.label(576, 321 + offset, *game.loss_reason, 17, MUTED, 'center')
         if game.mode == 'endless':
-            self.label(576, 351, f'已守住 {game.endless_cleared} 波',
+            self.label(576, 351 + offset, f'已守住 {game.endless_cleared} 波',
                        f'Waves cleared: {game.endless_cleared}', 17, GOLD, 'center')
         elapsed = int(game.elapsed)
-        stats_y = 384 if game.mode == 'endless' else 372
+        stats_y = (384 if endless_mode else 372) + offset
         self.label(576, stats_y, f'擊倒 {game.kills} 隻    戰鬥時間 {elapsed // 60}:{elapsed % 60:02d}',
                    f'{game.kills} defeated    Combat time {elapsed // 60}:{elapsed % 60:02d}', 17, TEXT, 'center')
         if endless_mode:
             if self.recorded_score_id is not None:
-                self.label(468, 438, '成績已登錄', 'Score recorded', 14, GREEN, 'center')
+                self.label(468, 438 + offset, '成績已登錄', 'Score recorded', 14, GREEN, 'center')
             elif self.can_record_score and not victory:
-                self.button(368, 417, 200, 40, ('登錄成績', 'Record score'),
+                self.button(368, 417 + offset, 200, 40, ('登錄成績', 'Record score'),
                             self.open_score_entry, GREEN)
             elif game.used_developer_tools:
-                self.label(468, 438, '練習局', 'Practice run', 15, MUTED, 'center')
-            self.button(584, 417, 200, 40, ('排行榜', 'Leaderboard'),
+                self.label(468, 438 + offset, '練習局', 'Practice run', 15, MUTED, 'center')
+            self.button(584, 417 + offset, 200, 40, ('排行榜', 'Leaderboard'),
                         self.open_leaderboard, GOLD)
-        button_y = 475 if endless_mode else 425
+        button_y = (475 if endless_mode else 425) + offset
         self.button(368, button_y, 200, 46, ('R  再玩一局', 'R  Play again'),
                     self.restart, BLUE, True)
         self.button(584, button_y, 200, 46, ('主畫面', 'Main screen'), self.title)
@@ -2708,6 +2802,8 @@ class Interface:
 
     def developer_set_wave(self, wave):
         self.game.dev_set_wave(wave)
+        self.scene = SceneEffects()
+        self.scene.boss_count = self.game.boss_encounters
         self.developer_placing_enemy = False
 
     def cycle_developer_enemy(self, direction=1):
@@ -2928,8 +3024,10 @@ class Interface:
         self.draw_hud()
         if placement_pointer is not None:
             self.draw_developer_ghost(placement_pointer)
-        self.draw_endless_minimap()
-        self.draw_boss_bar()
+        # Keep the upper edge clear if the defender fell under the minimap or boss bars.
+        if game.phase not in ('loss', 'score_entry'):
+            self.draw_endless_minimap()
+            self.draw_boss_bar()
         self.draw_side()
         self.draw_crosshair()
         self.draw_tutorial_hint()
@@ -3023,8 +3121,18 @@ class Interface:
             self.button(739, 380, 140, 44, ('主畫面', 'Main screen'), self.title)
             self.label(576, 454, 'Esc 繼續  ·  Tab 選擇  ·  Enter 確認',
                        'Esc Resume  ·  Tab Select  ·  Enter Confirm', 13, MUTED, 'center')
-        elif game.phase in ('win', 'loss'):
-            self.draw_result(game.phase == 'win')
+        elif game.phase == 'win':
+            self.draw_result(True)
+        elif game.phase == 'loss':
+            self.buttons.clear()
+            age = self.scene.loss_age
+            shade = min(1, max(0, (age - LOSS_SCENE + 0.35) / 0.65))
+            if shade:
+                self.canvas.translucent_rect(0, 0, WIDTH, HEIGHT, BG, round(145 * shade))
+            if age >= LOSS_SCENE:
+                self.draw_result(False, result_offset(age))
+                if age < LOSS_END:
+                    self.buttons.clear()
         if self.exit_confirmation:
             # Only modal buttons may receive clicks or keyboard focus.
             self.buttons.clear()

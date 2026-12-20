@@ -11,6 +11,7 @@ FIELD = (20, 108, 812, 555)
 SIDE = (850, 108, 282, 555)
 BASE = (425, 379)
 BASE_RADIUS = 68
+PLAYER_RADIUS = 15
 
 # Numbered clockwise from the north slot.
 PADS = (

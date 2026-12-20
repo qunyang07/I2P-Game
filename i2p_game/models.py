@@ -139,6 +139,7 @@ class AttackEffect:
     radius: float = 0.0
     duration: float = 0.26
     age: float = 0.0
+    artwork: str | None = None
 
     @property
     def progress(self):

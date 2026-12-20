@@ -1,5 +1,6 @@
 """Pixel effects for combat. All positions and timers here are visual only."""
 
+from functools import lru_cache
 from math import cos, hypot, pi, sin, tau
 
 from .config import NIULAI_PROJECTILE_COLOR
@@ -12,10 +13,56 @@ CORAL = ('#702638', '#ff6575', '#ffe4cc')
 SCARLET = ('#591a2d', NIULAI_PROJECTILE_COLOR, '#ffe0d9')
 AQUA = ('#22536b', '#4bd3df', '#d9ffff')
 STONE = ('#34434a', '#839395', '#fff3cd')
-SIGNAL = ('#704724', '#ffab43', '#fff2a7')
+SIGNAL = ('#49751c', '#caff46', '#ffffb6')
 MINT = ('#26584c', '#7ff1b0', '#efffe4')
 
-GROUND_EFFECTS = {'sweep', 'stop_wave', 'lake_ripple', 'boss_step'}
+DEBRIS_COLORS = {
+    'bear': ('#391b18', '#995132', '#edab68'),
+    'small_bear': ('#493030', '#b07b57', '#ffcf94'),
+    'niulai': ('#7d1420', '#f04327', '#ffd444'),
+    'nailong': GOLD,
+    'naimouse': ('#79491c', '#f5bd47', '#fff29d'),
+    'boss': ('#592d20', '#d3843c', '#ffd399'),
+    'shark': ('#152644', '#138bd4', '#bceaff'),
+}
+
+GROUND_EFFECTS = {'sweep', 'stop_wave', 'lake_ripple', 'boss_step', 'defeat'}
+
+
+@lru_cache(maxsize=48)
+def dust_frame(frame, mirrored):
+    """Small reusable pixel clouds. Each puff expands, drifts upward and dissolves."""
+    import pygame as pg
+
+    t = frame / 23
+    layer = pg.Surface((48, 48), pg.SRCALPHA)
+    # Horizontal drift, rise, peak size, start time. Offset the puffs so they billow.
+    for dx, rise, radius, delay in (
+        (-16, 9, 5, 0.02), (15, 13, 5, 0.08), (-8, 22, 7, 0.09),
+        (6, 25, 6, 0.16), (10, 10, 6, 0.04), (-6, 11, 7, 0), (1, 17, 6, 0.20),
+    ):
+        u = (t - delay) / (1 - delay)
+        if not 0 <= u < 1:
+            continue
+        x = round(24 + dx * (1 - 0.85 * (1 - u) ** 3) + 2 * sin(5 * u))
+        y = round(35 - rise * u)
+        r = max(1, round(radius * (0.37 + 0.63 * min(1, u * 4)) * (1 - u * u)))
+        alpha = round(205 * (1 - u) ** 1.35)
+        pg.draw.circle(layer, (103, 86, 77, alpha), (x, y + 1), r)
+        pg.draw.circle(layer, (202, 184, 153, alpha), (x, y - 1), r)
+        if r >= 3:
+            pg.draw.circle(layer, (251, 234, 196, alpha), (x - 1, y - r // 2), r - 2)
+
+    # Heavier grains fall while the finer dust is still rising.
+    if t < 0.72:
+        u = t / 0.72
+        for i in range(11):
+            x = round(24 + (i - 5) * (0.6 + 3.6 * u))
+            y = round(35 - (7 + i % 4 * 4) * 4 * u * (1 - u) + 5 * u)
+            size = 2 if i % 3 and u < 0.7 else 1
+            color = (255, 228, 164) if i % 2 else (100, 85, 73)
+            layer.fill((*color, round(245 * (1 - u * u))), (x, y, size, size))
+    return pg.transform.flip(layer, True, False) if mirrored else layer
 
 
 def posed_position(x, y, pose):
@@ -88,17 +135,52 @@ class CombatEffects:
                                    (-0.78, 0), (-0.16, -0.16), (0, -0.65), (0.2, -0.14))
                 ], color, outline=edge)
 
-    def defeat(self, point, radius, progress):
-        # Little warm pixels arc away from the body even on a one-hit kill.
+    def defeat(self, point, radius, progress, artwork=None):
         x, y = point
-        for index in range(7):
-            angle = tau * index / 7 + 0.25
-            spread = radius * (0.2 + 0.8 * progress) * (1 if index % 2 else 0.7)
-            px = x + cos(angle) * spread
-            py = y + sin(angle) * spread * 0.65 - radius * progress * (1 - progress) * 1.8
-            size = max(1, round((5 + index % 3) * (1 - progress)))
-            self.canvas.rect(px - size / 2, py - size / 2, size, size,
-                             GOLD[2 if progress < 0.45 else 1], outline=GOLD[0] if size > 3 else None)
+        dark, mid, light = DEBRIS_COLORS.get(artwork, GOLD)
+        boss = artwork in ('boss', 'shark')
+        count = 18 if boss else 11
+        # Vary the burst by position without consuming any gameplay random numbers.
+        turn = (round(x) * 17 + round(y) * 31) % 360 * pi / 180
+        if progress < 0.25:
+            self.glint(x, y, round(radius * 0.38 * (1 - 4 * progress)), light)
+        for i in range(count):
+            t = progress * (1 + (i % 4) * 0.12)
+            if t >= 1:
+                continue
+            angle = turn + i * tau / count + 0.14 * sin(i * 5)
+            travel = radius * (0.68 + 0.1 * (i % 5)) * (1 - 0.82 * (1 - t) ** 2)
+            # Fan out quickly, then drop back to the ground under gravity.
+            px = round(x + cos(angle) * travel)
+            py = round(y + sin(angle) * travel * 0.56 + radius * (1.85 * t * t - 1.48 * t))
+            size = round(((8 if boss else 6) + i % 3) * (1 - t * t))
+            if size < 1:
+                continue
+            left, top = px - size // 2, py - size // 2
+            fill = light if t < 0.16 or i % 3 == 0 else mid
+            self.canvas.rect(left, top, size, size, fill, outline=dark if size >= 4 else None)
+            if size >= 5:
+                self.canvas.rect(left + 1, top + 1, size - 3, 1, '#fff6dc' if t < 0.3 else light)
+            if i % 2 and t < 0.65:
+                self.canvas.rect(round(px - 7 * cos(angle)), round(py - 5 * sin(angle)), 2, 2, light)
+
+    def glint(self, x, y, span, color):
+        if span < 1:
+            return
+        self.canvas.rect(x - span, y - 1, span * 2 + 1, 3, color)
+        self.canvas.rect(x - 1, y - span, 3, span * 2 + 1, color)
+        self.canvas.rect(x - 1, y - 1, 3, 3, '#fffefa')
+
+    def pickup(self, x, y, energy, left):
+        # Keep simultaneous energy and parts glints on opposite sides of the player.
+        side, palette = (1, VIOLET) if energy else (-1, GOLD)
+        for i in range(3):
+            t = (1 - left) * 1.3 - i * 0.15
+            if 0 <= t < 1:
+                px = round(x + side * (14 + i * 7 + 4 * sin(pi * t)))
+                py = round(y - 6 - 25 * t - (i % 2) * 9)
+                span = round((5 - i) * sin(pi * (0.25 + 0.75 * t)))
+                self.glint(px, py, span, palette[1 if i != 1 else 2])
 
     def ring(self, point, radius, color, *, height=0.68, turn=0.0, gap=0.10, width=2):
         if radius < 2:
@@ -251,7 +333,7 @@ class CombatEffects:
         if style == 'sweep':
             self.sweep(origin, effect.radius, progress)
         elif style == 'defeat':
-            self.defeat(origin, effect.radius, progress)
+            self.defeat(origin, effect.radius, progress, effect.artwork)
         elif style == 'giant_split':
             self.sparks(origin, progress, GOLD, effect.radius, count=10, turn=0.15)
             self.sparks(origin, progress, CORAL, effect.radius * 0.7, count=6, turn=0.5)
@@ -284,10 +366,7 @@ class CombatEffects:
         elif style == 'boss':
             self.stomp(point, effect.radius, progress)
         elif style == 'stop_wave':
-            radius = effect.radius * (0.12 + 0.88 * progress)
-            outer = SIGNAL[1] if progress < 0.65 else SIGNAL[0]
-            self.ring(origin, radius, outer, height=0.93, turn=progress, width=3)
-            self.ring(origin, radius * 0.82, SIGNAL[2], height=0.93, turn=-progress)
+            self.canvas.signal_wave(*origin, effect.radius, progress)
         elif style == 'stop_hit':
             self.sparks((point[0], point[1] - 10), progress, SIGNAL, 23, count=6)
         elif style == 'lake_ripple':
@@ -295,10 +374,10 @@ class CombatEffects:
             self.ring(origin, effect.radius * (0.16 + 0.51 * progress), AQUA[0], turn=0.24)
         elif style == 'splash':
             self.splash(point, effect.radius, progress)
-        elif style == 'wall':
-            self.sparks(point, progress, STONE, effect.radius, count=9, turn=0.28)
-            self.diamond(point, aim, 5 * (1 - progress), 12 * (1 - progress),
-                         STONE[1], outline=STONE[0])
+        elif style == 'structure_dust':
+            layer = dust_frame(round(progress * 23), aim[0] < 0)
+            size = effect.radius * 2
+            self.canvas.pixel_effect(layer, point[0] - size / 2, point[1] - size * 35 / 48, size, size)
         elif style == 'bark_hit':
             for side in (-5, 0, 5):
                 self.canvas.line(shift(origin, aim, -4 + 6 * progress, side),
