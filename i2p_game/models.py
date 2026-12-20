@@ -70,6 +70,8 @@ class Tower:
     stun_targets: list = field(default_factory=list)
     attack_pose: AttackPose | None = None
 
+    batches_dispensed: int = 0
+
     @property
     def upgraded(self):
         return self.upgrade_level > 1
@@ -96,6 +98,7 @@ class Drop:
     flight_left: float = 0.0
     flight_peak: float = 0.0
     ground_age: float = 0.0
+    snack: bool = False
 
     @property
     def blink_hidden(self):

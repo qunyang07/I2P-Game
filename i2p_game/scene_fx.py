@@ -4,7 +4,8 @@ from math import cos, hypot, pi, sin, tau
 from random import Random
 
 from .artwork import SPRITE_SIZES
-from .config import ENEMY_KINDS, FIELD, FIELD2_START_WAVE, SHARK_BOSS_KIND
+from .config import ENEMY_KINDS, FIELD, FIELD2_START_WAVE, MAX_BASE_HP, SHARK_BOSS_KIND
+from .game import BOSS_SHIFT_TIME, LEVEL_EFFECT_TIME
 from .defender_walk import CYCLE_DISTANCE
 
 
@@ -70,6 +71,7 @@ class SceneEffects:
         self.bolts = []
         self.steps = []
         self.loss_age = 0.0
+        self.ambient_time = 0.0
 
     def update(self, game, dt, old_position):
         if game.phase == 'loss':
@@ -78,6 +80,7 @@ class SceneEffects:
             return
         if game.phase not in ('combat', 'prepare'):
             return
+        self.ambient_time += dt
         self.steps = [(x, y, dx, dy, side, age + dt)
                       for x, y, dx, dy, side, age in self.steps if age + dt < 0.32]
         x, y = game.player_x, game.player_y
@@ -167,6 +170,10 @@ class SceneEffects:
     def shake(self, draw, game):
         if game.phase == 'loss' and game.base_hp == 0:
             t, power = self.motion_time, 6
+        elif game.phase == 'combat' and game.shifting:
+            t, power = game.shift_age, 4
+            if t >= 0.61:
+                t, power = t - 0.61, 3
         elif game.phase == 'combat':
             t, power = self.intro_age, 3
         else:
@@ -174,6 +181,99 @@ class SceneEffects:
         if 0 <= t < 0.34:
             amplitude = power * (1 - t / 0.34)
             draw.shake_field(FIELD, round(amplitude * cos(68 * t)), round(amplitude * sin(93 * t)))
+
+    def draw_damage(self, draw, x, y, hp):
+        if not 0 < hp <= MAX_BASE_HP * 0.75:
+            return
+        paths = (
+            ((-20, -29), (-14, -23), (-17, -18), (-9, -12), (-11, -6)),
+            ((-16, -18), (-23, -16), (-26, -10)),
+            ((23, -21), (18, -14), (21, -10), (13, -4), (16, 1)),
+            ((-44, 8), (-38, 12), (-41, 18), (-35, 25)),
+            ((0, -23), (4, -17), (0, -11), (4, -7), (1, 0)),
+        )
+        count = 5 if hp <= MAX_BASE_HP / 4 else 4 if hp <= MAX_BASE_HP / 2 else 2
+        for path in paths[:count]:
+            for (a, b), (c, d) in zip(path, path[1:]):
+                draw.line((x+a+1, y+b+1), (x+c+1, y+d+1), '#ffedcf', 2)
+                draw.line((x+a, y+b), (x+c, y+d), '#49393b', 2)
+        if count == 2:
+            return
+        t = self.ambient_time
+        for side in (-1, 1):
+            sx, sy = x + side * 36, y + (6 if side < 0 else -4)
+            for i in range(6):
+                u = (t * 0.68 + i / 6 + side * 0.13) % 1
+                size = round(3 + 10 * sin(pi * u))
+                px = sx + round(12 * u + 4 * sin(i + t * 3)) - size // 2
+                py = sy - round(46 * u) - size
+                color = ('#494552', '#676570', '#939098', '#bab7b1')[int(u * 4)]
+                draw.rect(px, py, size, size, color)
+                draw.rect(px - 2, py + 2, size + 4, max(1, size - 4), color)
+            if count < 5:
+                continue
+            for j in range(-2, 3):
+                h = round(19 - 5 * abs(j) + 4 * sin(15 * t + j * 4 + side))
+                px = sx + 4 * j
+                draw.rect(px, sy - h, 5, h, '#d93921')
+                draw.rect(px, sy - h + 4, 5, max(1, h - 3), '#ff9225')
+                draw.rect(px, sy - h // 2, 4, h // 2 + 1, '#fff38a')
+                u = (t * 1.3 + j * 0.21) % 1
+                draw.rect(px + round(6 * u), sy - h - round(22 * u), 2, 3, '#ffcc52')
+
+    def draw_level(self, draw, game):
+        if game.level_fx_left <= 0 or game.phase not in ('combat', 'prepare'):
+            return
+        t = 1 - game.level_fx_left / LEVEL_EFFECT_TIME
+        x, y = game.player_x, game.player_y
+        for i in range(18):
+            u = (t - i % 4 * 0.065) / 0.8
+            if not 0 < u < 1:
+                continue
+            px = x + (-1 if i % 2 else 1) * (19 + i * 13 % 26 + round(6 * sin(pi*u)))
+            py = y + 6 - round(u * (72 + i % 5 * 10))
+            r = round((3 + i % 3) * sin(pi * u))
+            if r:
+                draw.rect(px - 1, py, 2, 3 * r, '#e99c31')
+                draw.rect(px - r, py - 1, 2*r + 1, 3, '#ffe076')
+                draw.rect(px - 1, py - r, 3, 2*r + 1, '#fffbd5')
+        # Keep the level readable even when the defender stands at the top edge.
+        rise = round(17 * (1 - (1-t)**3))
+        py = y - 99 - rise if y > game.field[1] + 130 else y + 39 - rise
+        label = f'LV. {game.level} UP!'
+        draw.damage_text(x, py, label, 17, '#fff18c', '#693619')
+
+    def draw_shift(self, draw, game, foot):
+        t = game.shift_age / BOSS_SHIFT_TIME
+        for old, new, _ in game.boss_shifts:
+            shark = old.kind == SHARK_BOSS_KIND
+            dark, bright = ('#146096', '#87faff') if shark else ('#953c25', '#ffbe49')
+            art = ENEMY_KINDS[old.kind].artwork
+            w, h = SPRITE_SIZES[art]
+            for actor, entering in ((old, False), (new, True)):
+                u = (t - 0.43) / 0.57 if entering else t / 0.52
+                if not 0 <= u <= 1:
+                    continue
+                x, y = actor.x, actor.y
+                scale = 1 - (1-u)**3 if entering else 1 - u*u
+                lift = 36 * (1-scale)
+                draw.effect_image(art, x, y + foot - h*scale/2 - lift,
+                                  w*scale, h*scale, opacity=scale, flip_x=actor.facing_right)
+                for i in range(24):
+                    a = i * tau / 24
+                    r = (18 + i % 5 * 12) * (1 - (1-u)**2)
+                    px = round(x + r*cos(a))
+                    py = round(y + r*sin(a)*0.42 - (25 + i % 6 * 11)*sin(pi*u))
+                    size = round((3 + i % 4) * sin(pi*u))
+                    if not size:
+                        continue
+                    if shark:
+                        draw.polygon([(px, py-3*size), (px+size, py), (px, py+size),
+                                      (px-size, py)], bright, outline=dark)
+                    else:
+                        draw.rect(px-size, py-size, 2*size, 2*size, dark)
+                        draw.rect(px-size, py-size, 2*size, size, bright)
+                    draw.rect(px-1, py-size, 2, 3, '#fffde2')
 
     def draw_entry(self, draw):
         if self.entry_point is None or self.intro_age >= 0.62:

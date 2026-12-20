@@ -1,144 +1,190 @@
-"""Battlefield cues for the Boss's orbiting hazards and ground fissures."""
+"""Tung Tung Tung's pixel effects. Attack geometry stays in boss_attacks."""
 
-from math import cos, hypot, sin, tau
+from math import cos, hypot, pi, radians, sin, tau
 
-from .boss_attacks import CRACK_WARNING, ORBIT_RADIUS_X, ORBIT_RADIUS_Y, crack_span
+from .boss_attacks import (
+    CRACK_CLUB_SWING, CRACK_WARNING, ORBIT_RADIUS_X, ORBIT_RADIUS_Y, crack_span,
+)
+from .boss_club import snap_angle
+
+INK = '#442535'
+RUST = '#a34127'
+EMBER = '#fb6928'
+GOLD = '#ffbf45'
+HOT = '#fff4bc'
 
 
 def draw_orbit_egg(canvas, x, y, angle, dormant=False):
-    """Draw one egg at its collision center, with the trail behind its motion."""
-    x, y = round(x), round(y)
+    """The head stays at the hit center. Sample the actual ellipse behind it."""
     if not dormant:
-        center_x = x - cos(angle) * ORBIT_RADIUS_X
-        center_y = y - sin(angle) * ORBIT_RADIUS_Y
-        for index, (offset, accent) in enumerate((
-            (0.22, '#ffe39c'), (0.37, '#edaa56'), (0.55, '#9a643c'),
-        )):
-            start = angle - offset - 0.075
-            end = angle - offset
-            a = center_x + cos(start) * ORBIT_RADIUS_X, center_y + sin(start) * ORBIT_RADIUS_Y
-            b = center_x + cos(end) * ORBIT_RADIUS_X, center_y + sin(end) * ORBIT_RADIUS_Y
-            canvas.line(a, b, '#4b2e32', width=4 - index)
-            canvas.line(a, b, accent, width=max(1, 2 - index))
-            canvas.rect(round(a[0]), round(a[1]) - 3, 2, 2, accent)
+        import pygame as pg
 
-    # Angular edging is easier to read against both the grass and rain maps.
-    darkness = '#202f39' if dormant else '#4d3021'
-    rim = '#899da9' if dormant else '#ffc96e'
-    canvas.rect(x - 8, y + 12, 16, 3, '#213038')
-    canvas.rect(x - 5, y + 15, 10, 1, '#213038')
-    canvas.polygon((
-        (x - 4, y - 13), (x + 4, y - 13), (x + 8, y - 9),
-        (x + 11, y - 2), (x + 11, y + 7), (x + 7, y + 11),
-        (x - 7, y + 11), (x - 11, y + 7), (x - 11, y - 2),
-        (x - 8, y - 9),
-    ), darkness, outline=rim, occludes_numbers=True)
+        # Keep the entire curved wake on a two-pixel grid.
+        layer = pg.Surface((80, 80), pg.SRCALPHA)
+        trail = []
+        for i in range(19):
+            a = angle - (18 - i) * 0.058
+            px = 40 + round((cos(a) - cos(angle)) * ORBIT_RADIUS_X / 2)
+            py = 40 + round((sin(a) - sin(angle)) * ORBIT_RADIUS_Y / 2)
+            trail.append((px, py))
+            pg.draw.circle(layer, (255, 85, 20, 12 + i * 6), (px, py), 2 + i // 4)
+        for i, (px, py) in enumerate(trail):
+            pg.draw.circle(layer, (255, 108, 22, 55 + i * 11), (px, py), 1 + i // 6)
+            if i > 5:
+                pg.draw.circle(layer, GOLD, (px, py), 1 + i // 10)
+            if i > 11:
+                pg.draw.circle(layer, HOT, (px, py), 1)
+            if i % 4 == 1:
+                lift = round(4 * sin(angle * 5 + i))
+                pg.draw.rect(layer, GOLD, (px + lift, py - 5, 1, 2))
+        pg.draw.circle(layer, (255, 156, 38, 100), (40, 40), 8)
+        canvas.pixel_effect(layer, x - 80, y - 80, 160, 160)
+
+    x, y = round(x), round(y)
+    rim = '#95adb9' if dormant else GOLD
+    canvas.polygon([(x-4, y-13), (x+4, y-13), (x+10, y-6), (x+11, y+5),
+                    (x+6, y+11), (x-6, y+11), (x-11, y+5), (x-10, y-6)],
+                   '#253648' if dormant else INK, outline=rim, occludes_numbers=True)
     canvas.sprite('egg', x, y + 10)
-    if dormant:
-        canvas.rect(x - 6, y - 15, 12, 2, '#b0c7cc')
-    else:
-        canvas.rect(x - 5, y - 12, 6, 2, '#fff5cf')
-        canvas.rect(x + 9, y + 2, 2, 4, '#ffe1a0')
+    if not dormant:
+        canvas.rect(x-6, y-10, 5, 2, HOT)
+        canvas.rect(x-5, y-12, 2, 6, HOT)
 
 
-def _line_path(canvas, points, color, width):
-    for start, end in zip(points, points[1:]):
-        canvas.line(start, end, color, width=width)
-
-
-def _warning_path(canvas, path, half_width, progress, branch):
-    if len(path) < 2:
+def draw_club_trail(canvas, x, foot, right, angle, strength):
+    """Trace the tip about the grip of the 104 x 140 club sprite, mirrored with it."""
+    if strength <= 0:
         return
-    _line_path(canvas, path, '#62442c', round(half_width * 2))
-    _line_path(canvas, path, '#97683e', 3)
-    # A traveling glint moves along the pre-marked lane without moving its edge.
-    for index in range(13):
-        start = index / 13
-        dash = crack_span(path, start, start + 0.040)
-        pulse = sin(tau * (index / 6 - progress * 2.2 + branch * 0.13))
-        shade = '#fff0ad' if pulse > 0.27 or progress > 0.84 else '#efad54'
-        for a, b in zip(dash, dash[1:]):
-            dx, dy = b[0] - a[0], b[1] - a[1]
-            length = hypot(dx, dy)
-            if not length:
-                continue
-            offset_x, offset_y = -dy * (half_width - 1) / length, dx * (half_width - 1) / length
-            for side in (-1, 1):
-                canvas.line(
-                    (a[0] + side * offset_x, a[1] + side * offset_y),
-                    (b[0] + side * offset_x, b[1] + side * offset_y),
-                    shade, width=2,
-                )
-        if dash and pulse > 0.72:
-            canvas.rect(round(dash[0][0]) - 1, round(dash[0][1]) - 1, 3, 3, '#ffd271')
+    import pygame as pg
+
+    facing = 1 if right else -1
+    cx, cy = x - facing * 4, foot - 56
+    layer = pg.Surface((68, 68), pg.SRCALPHA)
+    end = radians(snap_angle(angle))
+    # The unrotated tip is about 30 px out and 42 px below the grip.
+    span = min(radians(96), end + radians(125)) * strength
+    for i in range(25):
+        u = i / 24
+        a = end - span * (1 - u)
+        px = round(34 + facing * (15*cos(a) - 21*sin(a)))
+        py = round(34 + 15*sin(a) + 21*cos(a))
+        alpha = round(240 * strength * u)
+        pg.draw.circle(layer, (255, 82, 17, alpha // 2), (px, py), 3 + round(4*u))
+        pg.draw.circle(layer, (255, 146, 29, alpha), (px, py), 1 + round(3*u))
+        if i > 6:
+            pg.draw.circle(layer, (255, 250, 188, alpha), (px, py), 1 + round(u))
+    canvas.pixel_effect(layer, cx-68, cy-68, 136, 136)
 
 
-def _crack_chunks(canvas, path, front, half_width, branch):
-    """Send short-lived square chips off the already reached portion of the path."""
-    for index in range(6):
-        lag = 0.013 + index * 0.031
-        center = front - lag
-        if center <= 0:
+def draw_slam(canvas, point, radius, t):
+    """A brief hit flash, then asymmetric pieces of wood and rising cinders."""
+    x, y = point
+    if t < 0.38:
+        burst = []
+        for i in range(16):
+            a = i * pi / 8
+            r = radius * (1 - t/0.38) * (0.26 if i % 2 else 0.82)
+            burst.append((x + cos(a)*r, y + sin(a)*r*0.68))
+        canvas.polygon(burst, HOT, outline=EMBER)
+    for i in range(14):
+        a = i * tau / 14 + 0.32
+        reach = radius * (0.5 + 0.17*(i % 4)) * (1 - (1-t)**3)
+        px = round(x + cos(a)*reach)
+        py = round(y + 0.42*sin(a)*reach - (9 + i%5*6)*4*t*(1-t))
+        size = round((3 + i%4)*(1-t))
+        if not size:
             continue
-        sample = crack_span(path, max(0.0, center - 0.005), center)
-        if len(sample) < 2:
-            continue
-        (x, y), (tip_x, tip_y) = sample[-2:]
-        dx, dy = tip_x - x, tip_y - y
-        length = max(0.01, hypot(dx, dy))
-        side = -1 if (branch + index) % 2 else 1
-        drift = half_width * (0.36 + lag * 3.0)
-        px = round(tip_x - dy / length * drift * side)
-        py = round(tip_y + dx / length * drift * side - lag * 34)
-        size = 3 if index < 3 else 2
-        canvas.rect(px - 1, py, size + 1, size + 1, '#583943')
-        canvas.rect(px, py, size, size, '#ffdda0' if index < 3 else '#db704a')
-
-
-def _club_impact(canvas, wave):
-    progress = (wave.age - CRACK_WARNING) / 0.23
-    if not 0 <= progress < 1:
-        return
-    direction = 1 if wave.facing_right else -1
-    x = wave.origin[0] + 20 * direction
-    y = wave.origin[1] + 4
-    if progress < 0.48:
-        canvas.rect(x - 10, y - 1, 20, 3, '#bf6e42')
-        canvas.rect(x - 5, y - 2, 10, 3, '#fff1b6')
-    for dx, height, size in ((-16, 8, 2), (-9, 16, 3), (4, 21, 2), (13, 14, 3), (23, 7, 2)):
-        px = round(x + dx * (0.34 + progress) * direction)
-        py = round(y - height * 4 * progress * (1 - progress))
-        color = '#ffe6a0' if progress < 0.48 else '#ce8759'
-        canvas.rect(px - 1, py, size + 1, size + 1, '#714433')
-        canvas.rect(px, py - 1, size, size, color)
+        if i % 2:
+            canvas.line((px, py), (px - cos(a)*size, py + size), GOLD if t < 0.6 else EMBER, 2)
+            canvas.rect(px-1, py-1, 2, 2, HOT)
+        else:
+            canvas.polygon([(px-size, py), (px, py-size), (px+size, py-1), (px+1, py+size)],
+                           '#ad5834', outline=INK)
+            canvas.rect(px-1, py-size, size, 2, '#ffc270')
 
 
 def draw_crack_wave(canvas, wave):
-    """Use the same polylines and front progress as the fissure collision."""
-    warning = wave.warning_progress
-    width = wave.half_width
-    for branch, path in enumerate(wave.paths):
-        if warning is not None:
-            _warning_path(canvas, path, width, warning, branch)
-            continue
+    """Paint the telegraph, moving damage front and cooling rock on separate passes."""
+    import pygame as pg
 
-        front, fade = wave.front_progress, wave.fade_progress
-        if fade >= 1:
-            continue
+    if wave.fade_progress >= 1:
+        return
+    points = [p for path in wave.paths for p in path]
+    left, top = (round(min(axis)) - 32 for axis in zip(*points))
+    width = round(max(x for x, _ in points) - left) // 2 + 16
+    height = round(max(y for _, y in points) - top) // 2 + 16
+    layer = pg.Surface((width, height), pg.SRCALPHA)
+
+    def local(p):
+        return round((p[0]-left)/2), round((p[1]-top)/2)
+
+    def stroke(path, color, thickness):
+        if len(path) < 2:
+            return
+        pts = [local(p) for p in path]
+        pg.draw.lines(layer, color, False, pts, thickness)
+        if thickness >= 3:
+            for pt in pts:
+                pg.draw.circle(layer, color, pt, thickness // 2)
+
+    warning = wave.warning_progress
+    front, fade = wave.front_progress, wave.fade_progress
+    lane = round(wave.half_width)  # full diameter at half resolution
+    for path in wave.paths:
         if front < 1:
-            _line_path(canvas, crack_span(path, front, 1), '#ad7950', 3)
+            remaining = crack_span(path, front, 1)
+            pulse = 0.5 - 0.5*cos((warning or 0)**2 * tau * 4)
+            stroke(remaining, (255, 101, 32, 50), lane + 4)
+            stroke(remaining, (255, 149, 46, round(160 + pulse*90)), lane)
+            stroke(remaining, (90, 32, 34, 203), lane - 2)
+            # Each arrow follows one bend of the actual damage path.
+            for i, (a, b) in enumerate(zip(path, path[1:])):
+                if (i + 0.5) / (len(path)-1) <= front:
+                    continue
+                dx, dy = b[0]-a[0], b[1]-a[1]
+                scale = 1 / max(1, hypot(dx, dy))
+                dx, dy = dx*scale, dy*scale
+                x, y = (a[0]+b[0])/2, (a[1]+b[1])/2
+                bright = warning is not None and (int(warning*14) % 6 == i or warning > 0.87)
+                stroke(((x-3*dx+4*dy, y-3*dy-4*dx), (x+3*dx, y+3*dy),
+                        (x-3*dx-4*dy, y-3*dy+4*dx)), HOT if bright else GOLD, 1)
+        if front <= 0:
+            continue
         reached = crack_span(path, 0, front)
-        edge_width = max(2, round(width * 2 * (1 - fade * 0.65)))
-        _line_path(canvas, reached, '#482d35' if fade < 0.55 else '#514041', edge_width)
-        _line_path(canvas, reached, '#a14c39' if fade < 0.48 else '#6a4841',
-                   max(1, edge_width // 3))
-        if front > 0:
-            hot = crack_span(path, wave.trail_start, front)
-            _line_path(canvas, hot, '#903c38', round(width * 2))
-            _line_path(canvas, hot, '#ed6f46', max(2, round(width * 2) - 4))
-            _line_path(canvas, hot, '#ffbf71', 4)
-            rim = crack_span(path, max(wave.trail_start, front - 0.065), front)
-            _line_path(canvas, rim, '#fff1b6', 2)
-            if fade < 0.30:
-                _crack_chunks(canvas, path, front, width, branch)
-    _club_impact(canvas, wave)
+        opacity = round(245*(1-fade))
+        stroke(reached, (77, 44, 38, opacity), lane)
+        stroke(reached, (30, 21, 33, opacity), lane - 3)
+        # Short, charred side fractures stay behind the bright travelling ridge.
+        for i, p in enumerate(path[1:-1], 1):
+            if i / (len(path)-1) > front:
+                break
+            x, y = local(p)
+            side = 1 if i % 2 else -1
+            pg.draw.lines(layer, (52, 33, 39, opacity), False,
+                          [(x,y), (x+side*4,y-4), (x+side*3,y-6), (x+side*7,y-8)], 1)
+        for i in range(7):
+            u = front - i * 0.034
+            if u <= 0 or fade >= 0.55:
+                continue
+            x, y = local(crack_span(path, 0, u)[-1])
+            x += (-1 if i % 2 else 1) * (3 + i)
+            y -= round(9 * sin(i*pi/7))
+            pg.draw.rect(layer, INK, (x-1, y, 3, 3))
+            pg.draw.rect(layer, GOLD if i < 4 else RUST, (x-1, y, 3, 1))
+        # Paint the active core last so debris cannot obscure the damage lane.
+        hot = crack_span(path, wave.trail_start, front)
+        stroke(hot, (255, 89, 10, opacity // 3), lane + 5)
+        stroke(hot, (218, 53, 25, opacity), lane)
+        stroke(hot, (255, 166, 32, opacity), lane - 2)
+        stroke(hot, (255, 250, 193, opacity), 2)
+    canvas.pixel_effect(layer, left, top, width*2, height*2)
+    t = (wave.age - CRACK_WARNING) / 0.36
+    if 0 <= t < 1:
+        x, y = wave.origin
+        draw_slam(canvas, (x + (21 if wave.facing_right else -21), y+4), 45, t)
+
+
+def club_strength(wave):
+    """Light the moving club only during the downswing and brief follow-through."""
+    elapsed = wave.age - CRACK_WARNING
+    return max(0, min(1, 1 + elapsed / CRACK_CLUB_SWING, 1 - elapsed / 0.12))

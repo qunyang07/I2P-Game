@@ -98,6 +98,110 @@ class SceneTests(unittest.TestCase):
             self.assertEqual(pygame.mask.from_threshold(draw.screen, pygame.Color('green'),
                                                        (1, 1, 1, 255)).count(), 16)
 
+    def test_ready_then_start_for_both_difficulties(self):
+        ui = self.ui
+        for start in (ui.start, ui.start_hard):
+            start()
+            ui.game_speed = 2
+            for _ in range(25):
+                ui.tick(0.05)
+            ui.draw_opening()
+            self.assertEqual(ui.canvas.text.call_args.args[2], 'Ready...')
+            self.assertEqual(ui.game.spawned, 0)
+            ui.tick(0.05)
+            ui.draw_opening()
+            self.assertEqual(ui.canvas.text.call_args.args[2], 'Start!')
+            self.assertEqual(ui.game.spawned, 1)
+            for _ in range(16):
+                ui.tick(0.05)
+            self.assertIsNone(ui.game.opening_age)
+            ui.restart()
+            self.assertEqual(ui.game.opening_age, 0)
+
+    def test_endless_hint_only_during_first_preparation(self):
+        ui = self.ui
+        ui.start_endless()
+        ui.game_speed = 2
+        for _ in range(99):
+            ui.tick(0.05)
+        ui.draw_opening()
+        self.assertEqual(ui.canvas.text.call_args.args[2], '請先建造防禦塔再開始第一波')
+        ui.tick(0.05)
+        self.assertIsNone(ui.game.opening_age)
+        ui.restart()
+        ui.start_next_wave()
+        self.assertIsNone(ui.game.opening_age)
+        ui.game.finish_endless_wave()
+        self.assertIsNone(ui.game.opening_age)
+        ui.start_tutorial()
+        self.assertIsNone(ui.game.opening_age)
+
+    def test_hall_damage_layers_recede_after_repair(self):
+        draw = Mock()
+        for hp, cracks, smoke, fire in ((135, True, False, False), (90, True, True, False),
+                                        (45, True, True, True), (120, True, False, False),
+                                        (180, False, False, False), (0, False, False, False)):
+            draw.reset_mock()
+            self.ui.scene.draw_damage(draw, 0, 0, hp)
+            self.assertEqual(draw.line.called, cracks)
+            self.assertEqual(draw.rect.called, smoke)
+            self.assertEqual(any(call.args[-1] == '#d93921' for call in draw.rect.call_args_list), fire)
+
+    def test_upgrade_particles_follow_choice_and_pause(self):
+        g = self.game
+        g.xp = g.next_xp
+        g.offer_upgrades()
+        self.assertFalse(g.choose_upgrade(-1))
+        self.assertEqual(g.level_fx_left, 0)
+        self.assertTrue(g.choose_upgrade(0))
+        left = g.level_fx_left
+        self.assertGreater(left, 0)
+        g.phase = 'pause'
+        g.update(0.2, 0, 0)
+        self.assertEqual(g.level_fx_left, left)
+        g.phase = 'combat'
+        g.update(0.05, 0, 0, time_scale=2)
+        self.assertAlmostEqual(g.level_fx_left, left - 0.05)
+
+    def test_boss_shift_freezes_battle_and_expires(self):
+        for mode in ('standard', 'endless'):
+            self.ui.start(mode=mode)
+            g = self.game
+            g.phase = 'combat'
+            g.spawn_wait = 100
+            if mode == 'standard':
+                g.spawn_boss()
+            else:
+                g.spawn_endless_boss()
+                g.spawn_endless_boss(SHARK_BOSS_KIND)
+            for phase in (2, 3):
+                for boss in g.enemies:
+                    boss.hp = 0
+                g.advance_boss_phase()
+                self.assertTrue(g.shifting)
+                self.assertEqual(len(g.boss_shifts), len(g.enemies))
+                for old, new, number in g.boss_shifts:
+                    self.assertEqual(number, phase)
+                    self.assertNotEqual((old.x, old.y), (new.x, new.y))
+                self.ui.scene.shake(self.ui.canvas, g)
+                self.ui.canvas.shake_field.assert_called()
+                x = g.player_x
+                g.update(0.5, 1, 0, time_scale=2)
+                self.assertEqual(g.player_x, x)
+                self.assertFalse(g.manual_attack())
+                self.assertFalse(g.fire_player(g.base))
+                g.phase = 'pause'
+                g.update(1, 0, 0)
+                self.assertEqual(g.shift_age, 0.5)
+                g.phase = 'combat'
+                for _ in range(30):
+                    g.update(0.05, 0, 0)
+                self.assertFalse(g.boss_shifts)
+            for boss in g.enemies:
+                boss.hp = 0
+            g.advance_boss_phase()
+            self.assertFalse(g.shifting)
+
     def test_intro_tracks_encounters_not_boss_health_bars(self):
         ui, game = self.ui, self.game
         ui.start_endless()

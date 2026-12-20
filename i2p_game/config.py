@@ -31,8 +31,8 @@ BOSS_ENTRANCE = ENTRANCES[0]
 
 MAX_BASE_HP = 180
 REPAIR_COST, REPAIR_HP = 4, 38
-UPGRADE_COST = (5, 2)
-UPGRADE_COSTS = (UPGRADE_COST, (8, 4))
+UPGRADE_COST = (2, 5)
+UPGRADE_COSTS = (UPGRADE_COST, (3, 8))
 STARTING_PLAYER_HP = 100
 PLAYER_MELEE_RANGE = 78
 PLAYER_MELEE_COOLDOWN = 1.05
@@ -159,17 +159,21 @@ class DefenseKind:
     splash_radius: int = 0
 
 
+SNACK_HEAL = 8
+
 DEFENSES = (
     DefenseKind(('紅綠燈', 'Traffic light'), ('大範圍暫停敵人', 'Stuns groups of enemies'),
-                (6, 3), 220, 0, 6.0, GREEN, 'traffic_light', 'stun', stun_duration=1.7),
+                (6, 0), 220, 0, 6.0, GREEN, 'traffic_light', 'stun', stun_duration=1.7),
     DefenseKind(('施工圍牆', 'Construction wall'), ('便宜、脆弱，可阻擋路線', 'Cheap, fragile path blocker'),
                 (2, 0), 0, 0, 0.0, MUTED, 'wall', 'wall', durability=88),
     DefenseKind(('成功湖', 'Cheng Kung Lake'), ('淹沒單一敵人，冷卻較久', 'Drowns one enemy; long cooldown'),
-                (5, 2), 66, 0, 6.5, BLUE, 'lake', 'trap'),
+                (5, 0), 66, 0, 6.5, BLUE, 'lake', 'trap'),
     DefenseKind(('牛排', 'Steak'), ('範圍吠叫攻擊並擊退敵人', 'Area damage and knockback'),
-                (6, 2), 140, 15, 2.0, GOLD, 'dog', 'dog'),
+                (6, 0), 140, 15, 2.0, GOLD, 'dog', 'dog'),
     DefenseKind(('奶蛋發射器', 'Egg launcher'), ('遠程蛋彈，可波及附近敵人', 'Long-range egg with splash damage'),
-                (8, 4), 200, 34, 1.25, PURPLE, 'egg_launcher', 'egg', splash_radius=38),
+                (8, 0), 200, 34, 1.25, PURPLE, 'egg_launcher', 'egg', splash_radius=38),
+    DefenseKind(('販賣機', 'Vending machine'), ('定時噴出資源，吸引附近敵人攻擊', 'Drops resources and draws nearby enemies.'),
+                (20, 0), 110, 0, 8.0, RED, 'vending_machine', 'vending', durability=30),
 )
 
 @dataclass(frozen=True)

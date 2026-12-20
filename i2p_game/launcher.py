@@ -21,24 +21,26 @@ KEY_NAMES = {
     'kp_3': '3',
     'kp_4': '4',
     'kp_5': '5',
+    'kp_6': '6',
     '[1]': '1',
     '[2]': '2',
     '[3]': '3',
     '[4]': '4',
     '[5]': '5',
+    '[6]': '6',
 }
 
 SCANCODE_SHORTCUT_KEYS = {
     4: 'a', 7: 'd', 8: 'e', 11: 'h', 19: 'p', 20: 'q', 21: 'r',
     24: 'u', 26: 'w', 22: 's', 30: '1', 31: '2', 32: '3', 33: '4',
-    34: '5', 40: 'enter', 41: 'escape', 42: 'backspace', 43: 'tab',
+    34: '5', 35: '6', 40: 'enter', 41: 'escape', 42: 'backspace', 43: 'tab',
     44: 'space', 76: 'delete', 79: 'right', 80: 'left', 81: 'down', 82: 'up',
     225: 'shift', 229: 'shift',
 }
 WINDOWS_PHYSICAL_VKS = {
     'w': 0x57, 'a': 0x41, 's': 0x53, 'd': 0x44,
     'h': 0x48, 'q': 0x51, 'r': 0x52, 'u': 0x55, 'p': 0x50,
-    '1': 0x31, '2': 0x32, '3': 0x33, '4': 0x34, '5': 0x35,
+    '1': 0x31, '2': 0x32, '3': 0x33, '4': 0x34, '5': 0x35, '6': 0x36,
     'space': 0x20, 'enter': 0x0D, 'escape': 0x1B, 'backspace': 0x08,
     'tab': 0x09, 'left': 0x25, 'up': 0x26, 'right': 0x27,
     'down': 0x28, 'delete': 0x2E, 'shift': 0x10,
@@ -196,9 +198,12 @@ def run_pygame(pygame, *, chinese=True):
                     interface.click(event.pos[0] / scale, event.pos[1] / scale,
                                     right=event.button == 3)
                 elif event.type == pygame.MOUSEWHEEL and window_focused:
+                    scale = interface.canvas.display_scale()
+                    interface.pointer = tuple(v / scale for v in pygame.mouse.get_pos())
                     interface.scroll_endless_zoom(event.y)
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                    interface.release_pointer()
+                    scale = interface.canvas.display_scale()
+                    interface.release_pointer(event.pos[0] / scale, event.pos[1] / scale)
                 elif event.type == pygame.WINDOWFOCUSLOST:
                     window_focused = False
                     interface.focus_lost()
@@ -238,7 +243,7 @@ def run_pygame(pygame, *, chinese=True):
             windows_keys = current_windows_keys
             scale = interface.canvas.display_scale()
             mouse_x, mouse_y = pygame.mouse.get_pos()
-            interface.pointer = mouse_x / scale, mouse_y / scale
+            interface.move_pointer(mouse_x / scale, mouse_y / scale)
             movement_keys = set()
             if window_focused and pressed[pygame.K_a]:
                 movement_keys.add('a')
@@ -287,8 +292,15 @@ def run_tkinter(*, chinese=True):
     root.bind('<FocusIn>', lambda event: interface.focus_gained())
     widget.bind('<Button-1>', lambda event: interface.click(event.x, event.y))
     widget.bind('<Button-3>', lambda event: interface.click(event.x, event.y, right=True))
-    widget.bind('<ButtonRelease-1>', lambda event: interface.release_pointer())
-    widget.bind('<Motion>', lambda event: setattr(interface, 'pointer', (event.x, event.y)))
+    widget.bind('<ButtonRelease-1>', lambda event: interface.release_pointer(event.x, event.y))
+    widget.bind('<Motion>', lambda event: interface.move_pointer(event.x, event.y))
+
+    def scroll(event):
+        interface.pointer = (event.x, event.y)
+        interface.scroll_endless_zoom(1 if event.num == 4 or event.delta > 0 else -1)
+
+    for wheel in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+        widget.bind(wheel, scroll)
     widget.bind('<Leave>', lambda event: setattr(interface, 'pointer', (-1, -1)))
     previous = None
 

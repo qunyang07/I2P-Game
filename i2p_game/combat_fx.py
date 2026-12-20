@@ -3,6 +3,7 @@
 from functools import lru_cache
 from math import cos, hypot, pi, sin, tau
 
+from .boss_fx import draw_slam
 from .config import NIULAI_PROJECTILE_COLOR
 
 
@@ -15,6 +16,8 @@ AQUA = ('#22536b', '#4bd3df', '#d9ffff')
 STONE = ('#34434a', '#839395', '#fff3cd')
 SIGNAL = ('#49751c', '#caff46', '#ffffb6')
 MINT = ('#26584c', '#7ff1b0', '#efffe4')
+
+BOLT_RIM = tuple((cos(i * tau / 24), sin(i * tau / 24)) for i in range(24))
 
 DEBRIS_COLORS = {
     'bear': ('#391b18', '#995132', '#edab68'),
@@ -246,24 +249,6 @@ class CombatEffects:
             ), light if progress < 0.58 else mid, outline=dark)
         self.sparks(point, progress, palette, 24, count=5, turn=0.4)
 
-    def stomp(self, point, radius, progress):
-        dark, mid, light = CORAL
-        self.ring(point, radius * (0.45 + 0.75 * progress),
-                  mid if progress < 0.68 else dark, turn=0.14, width=3)
-        self.ring(point, radius * (0.24 + 0.47 * progress), light if progress < 0.45 else dark,
-                  turn=0.30, width=2)
-        for index in range(7):
-            angle = index * tau / 7 + 0.29
-            along = cos(angle), sin(angle) * 0.72
-            length = radius * (0.26 + 0.60 * progress) * (0.8 + 0.1 * (index % 3))
-            elbow = shift(point, along, length * 0.53, 5 * (-1) ** index)
-            start, end = shift(point, along, 5), shift(point, along, length)
-            self.canvas.line(start, elbow, dark, width=3)
-            self.canvas.line(elbow, end, dark, width=2)
-            if progress < 0.48:
-                self.canvas.line(start, elbow, light, width=1)
-        self.sparks(point, progress, CORAL, radius * 1.28, count=10)
-
     def splash(self, point, radius, progress):
         x, y = point
         dark, mid, light = AQUA
@@ -364,7 +349,7 @@ class CombatEffects:
         elif style == 'wave_hit':
             self.sparks(point, progress, AQUA, 25, count=7, turn=0.4)
         elif style == 'boss':
-            self.stomp(point, effect.radius, progress)
+            draw_slam(self.canvas, point, effect.radius, progress)
         elif style == 'stop_wave':
             self.canvas.signal_wave(*origin, effect.radius, progress)
         elif style == 'stop_hit':
@@ -391,23 +376,53 @@ class CombatEffects:
             }[style]
             self.muzzle(origin, aim, progress, palette, size)
         elif style == 'egg_hit':
-            self.sparks(point, progress, VIOLET, max(24, effect.radius + 4), count=10)
+            self.sparks(point, progress, GOLD, max(24, effect.radius + 4), count=10)
             self.sparks(point, progress, STONE, 22, count=5, turn=0.32)
         elif style == 'sweep_hit':
             self.impact((point[0], point[1] - 7), aim, progress, GOLD, 21)
         elif style == 'defender_hit':
             self.impact(point, aim, progress, BLUE, 15)
-        elif style in ('niulai', 'niulai_hit', 'fissure_hit'):
+        elif style == 'fissure_hit':
+            draw_slam(self.canvas, point, 28, progress)
+        elif style in ('niulai', 'niulai_hit'):
             self.diamond(point, aim, 12 * (1 - progress) + 2, 4 * (1 - progress),
                          SCARLET[2] if progress < 0.45 else SCARLET[1], outline=SCARLET[0])
             self.sparks(point, progress, SCARLET, 25, turn=0.36)
+
+    def defender_bolt(self, point, aim, radius, traveled):
+        dark, mid, light = BLUE
+        x, y = point
+        # Only the wake rotates. Grow it from the rear of the hit disc as the shot moves.
+        length = min(max(0, traveled - radius), 24 + min(radius, 30))
+        if length > 1:
+            for width, reach, color in ((0.71, 1, dark), (0.53, 0.84, mid), (0.25, 0.65, light)):
+                tail = shift(point, aim, -radius - length * reach)
+                self.canvas.polygon((shift(point, aim, -radius * 0.55, radius * width),
+                                     tail, shift(point, aim, -radius * 0.55, -radius * width)), color)
+            for i, side in enumerate((-1, 1, -1)):
+                dist = 5 + i * 7
+                if length > dist:
+                    px, py = shift(point, aim, -radius - dist, side * (radius * 0.48 + 2))
+                    size = min(4, round(radius * 0.2) + 1)
+                    self.canvas.rect(px - size/2, py - size/2, size, size, mid)
+        # Register the complete silhouette for the tower-slot label occlusion pass.
+        rim = [(x + radius * dx, y + radius * dy) for dx, dy in BOLT_RIM]
+        self.canvas.polygon(rim, dark, occludes_numbers=True)
+        self.canvas.circle(x, y, radius - max(1, round(radius * 0.1)), '#247dc8')
+        self.canvas.circle(x, y - radius * 0.09, radius * 0.76, mid)
+        self.canvas.circle(x, y, radius * 0.53, '#99f3ff')
+        self.canvas.circle(x, y, radius * 0.36, light)
+        self.canvas.circle(x - radius * 0.44, y - radius * 0.42, radius * 0.14, '#ffffff')
 
     def projectile(self, projectile):
         point = projectile.x, projectile.y
         aim = heading((0, 0), (projectile.vx, projectile.vy))
         style = projectile.visual_style
-        dark, mid, light = {'defender': BLUE, 'niulai': SCARLET, 'egg': VIOLET}[style]
-        length = min(projectile.traveled, 34 if style == 'defender' else 29)
+        if style == 'defender':
+            self.defender_bolt(point, aim, projectile.radius, projectile.traveled)
+            return
+        dark, mid, light = SCARLET if style == 'niulai' else VIOLET
+        length = min(projectile.traveled, 29)
         if length > 2:
             self.canvas.line(shift(point, aim, -length), point, dark, width=5)
             self.canvas.line(shift(point, aim, -length * 0.66), point, mid, width=3)
@@ -420,13 +435,8 @@ class CombatEffects:
         if projectile.artwork:
             self.canvas.sprite(projectile.artwork, projectile.x, projectile.y + 10)
         else:
-            speed_bolt = style == 'defender'
-            scale = projectile.radius / 7 if speed_bolt else 1
-            self.diamond(point, aim, (12 if speed_bolt else 9) * scale,
-                         (4 if speed_bolt else 7) * scale,
-                         mid, outline=dark, occludes_numbers=True)
-            self.diamond(shift(point, aim, 2 * scale), aim, 6 * scale,
-                         (2 if speed_bolt else 4) * scale, light)
+            self.diamond(point, aim, 9, 7, mid, outline=dark, occludes_numbers=True)
+            self.diamond(shift(point, aim, 2), aim, 6, 4, light)
 
     def dash(self, point, target, remaining):
         aim = heading(point, target)

@@ -34,7 +34,18 @@ Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting
 
 From Endless wave 11, one random regular enemy becomes a giant. The number increases by one every five waves, capped at 10% of regular spawns. Giants have orange health bars, 2.5× normal HP and 70% movement speed. Defeating one releases two regular enemies of the same type. Both must be defeated to clear the wave.
 
-After a daytime Endless wave, there is a 12% chance that the next wave will be a night event. A warning appears during preparation. During the event, the map switches to its night palette and enemies move 18% faster, have 25% more health, and drop more resources. A defeated Endless Boss drops 12 parts and 6 energy by day, or 16 parts and 8 energy at night.
+## Endless wave events
+
+Wave 1 is always clear. Preparation shows the next event, and the start button keeps its name after the forecast fades. Events last one wave, never stack, and cannot repeat immediately. Night has a 12% chance after a daytime wave. Another 33% of rolls select one of the other eligible events with equal probability.
+
+| Event | Effect |
+| --- | --- |
+| Night (夜晚事件) | Night map and lightning. Enemies move 18% faster, gain 25% HP and drop more loot. Bosses drop 16 parts and 8 energy instead of 12 and 6. |
+| Downpour (暴雨) | The defender moves 15% slower and enemies move 20% slower. |
+| Dense fog (濃霧) | Regular enemies are visible on the field and minimap only within 220 units of the defender or 145 of the auditorium. Bosses stay visible and towers still target normally. |
+| Bear rush (熊群暴走) | 5–12 extra small bears rush in from the announced direction before normal spawns. |
+| Mutation (基因突變) | From wave 11, double the regular giant count. All enemies gain 20% HP and deal 15% more damage. |
+| Campus festival (校慶) | Gain 8 parts and 4 energy at wave start. The auditorium takes 30% less damage this wave. |
 
 ## Endless leaderboard
 
@@ -53,8 +64,8 @@ Scores are stored locally in your home directory under `.i2p_game/leaderboard.sq
 | Zoom between follow view and full map | Mouse wheel in Endless. Scroll up to zoom in and down to zoom out. |
 | Select a build site during preparation | Click a site, press Left or Right, or press P to cycle |
 | Unlock a site | Click a locked site during preparation to pay the displayed cost in parts and energy. |
-| Choose a level-up | Press 1–3 or click a card. |
-| Select or build a defense | Up or Down to select a defense, Enter to build with the site selected, or press 1–5 to build directly. You can also use the defense buttons. |
+| Choose a level-up | Press 1–3 or click a card. Press R or click Reroll to replace all three choices once per level. |
+| Select or build a defense | Up or Down to select a defense, Enter to build with the site selected, or press 1–6 to build directly. Use the wheel, drag the scrollbar thumb or click the track to navigate the defense list, then click a defense to build. Scrolling over the Endless battlefield still zooms the map. |
 | Repair the auditorium or upgrade a defense | R to repair, U to upgrade |
 | Dismantle the selected defense | Delete, then confirm |
 | Start the next wave | Backspace |
@@ -81,7 +92,10 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 - A Boss returns from another entry point after its first two health bars are depleted. Tung Tung Tung Sahur uses orbiting eggs in stage two and swings its club to send fissures across the ground in stage three. Tralalero Tralala marks a lane before charging in stage two. In stage three, it marks up to three spots near the defender where geysers erupt in sequence.
 - Parts and energy fly toward the defender when nearby. Uncollected drops flash after 16 seconds on the ground and disappear after 20 seconds. Dismantling a defense refunds half of its build and upgrade costs, rounded down for each resource.
 - In every mode, repairing the auditorium restores up to 38 HP. Each repair costs 4 parts on Wave 1 and 1 more part per wave. The price stays the same throughout a wave, including Boss preparation.
+- Building and repairing cost only parts. Unlocking a locked pad still uses both resources. Defense upgrades cost 2 parts and 5 energy for Lv.2, then 3 parts and 8 energy for Lv.3. Each further level in Endless adds 1 part and 3 energy to the previous price.
+- Rerolling costs 2 energy at player levels 1–2, 3 at levels 3–4, and 1 more every two levels thereafter. Choosing a card is free.
 - Each level-up offers three random choices. Standard upgrades cover damage, health, movement speed, melee reach, ranged fire rate, and loot pickup range. Endless also offers multishot, larger bolts, shorter melee cooldown, and orbiting eggs that damage enemies and intercept hostile projectiles.
+- **Vending machine (販賣機)** costs 20 parts and has 30 HP. It draws enemies within 110 units to attack it in all modes. It dispenses 1 part and 1 energy after 8 seconds of combat, once per wave at Lv.1. Each upgrade adds one batch per wave and one drop per batch, alternating parts and energy. Batches are 8 seconds apart. Boss preparation and phase changes share the same wave limit. Upgrading does not increase or restore HP. From Endless Lv.4 each batch includes a snack that heals the defender for up to 8 HP. Snacks stay on the ground at full health until collected or expired.
 - Standard defenses reach Lv.3. Endless defenses have no level cap. At Lv.4, the egg launcher gains multishot, construction walls draw in nearby enemies, Steak collects nearby drops, and Cheng Kung Lake summons short-lived NaiFrogs that seek enemies and deal splash damage. The built-in upgrade panel shows each effect and its cost.
 
 ## Project layout

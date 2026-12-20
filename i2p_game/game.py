@@ -3,7 +3,7 @@
 import random
 from math import cos, hypot, sin, tau
 
-from . import endless, signal_wave
+from . import endless, signal_wave, wave_events
 
 from .boss_attacks import (
     BossCombatState, CRACK_COOLDOWN, CRACK_FIRST_DELAY, CRACK_GROUND_OFFSET, CRACK_INTERRUPT_DELAY,
@@ -25,7 +25,7 @@ from .config import (
     PADS, PLAYER_MELEE_COOLDOWN,
     PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RADIUS, PLAYER_RANGED_INTERVAL,
     PLAYER_RANGED_RANGE, REPAIR_COST, REPAIR_HP, SPAWN_INTERVALS,
-    SHARK_BOSS_KIND, STARTING_PLAYER_HP, UPGRADES, WAVES, standard_boss_hp,
+    SHARK_BOSS_KIND, SNACK_HEAL, STARTING_PLAYER_HP, UPGRADES, WAVES, standard_boss_hp,
 )
 from .endless_upgrades import (
     ENDLESS_UPGRADES, MIN_PLAYER_MELEE_COOLDOWN, PERK_LEVEL,
@@ -51,6 +51,14 @@ LAKE_FROG_RADIUS = 9
 LAKE_FROG_BLAST_RADIUS = 39
 
 
+BOSS_SHIFT_TIME = 0.9
+BOSS_NOTICE_TIME = 1.85
+LEVEL_EFFECT_TIME = 1.15
+READY_TIME = 1.3
+START_TIME = 0.8
+BUILD_HINT_TIME = 5.0
+
+
 class Game:
     def __init__(self):
         self.reset()
@@ -66,8 +74,8 @@ class Game:
         self.entrances = endless.ENTRANCES if survival else ENTRANCES
         self.endless_ready = survival
         self.endless_cleared = 0
-        self.night_event = False
-        self.next_night_event = False
+        self.event = self.next_event = None
+        self.bear_side = 0
         self.endless_boss_states = {}
         self.waves = HARD_WAVES if difficulty == 'hard' else WAVES
         self.spawn_intervals = HARD_SPAWN_INTERVALS if difficulty == 'hard' else SPAWN_INTERVALS
@@ -77,9 +85,12 @@ class Game:
         self.damage_rng = random.Random()
         self.drop_rng = random.Random()
         self.upgrade_rng = random.Random()
-        self.night_rng = random.Random()
+        self.event_rng = random.Random()
         self.queue_wave()
         self.boss_spawned = False
+        self.boss_shifts = []
+        self.shift_age = 0.0
+        self.level_fx_left = 0.0
         self.boss_encounters = 0
         self.boss_preparation = False
         self.boss_phase = 0
@@ -107,6 +118,7 @@ class Game:
         self.parts = self.energy = self.kills = self.xp = 0
         self.loot_kills = 0
         self.level, self.next_xp = 1, 100
+        self.reroll_used = False
         self.upgrade_choices = ()
         self.elapsed = 0.0
         self.selected_pad = 0
@@ -129,10 +141,18 @@ class Game:
         self.tutorial_active = False
         self.tutorial_moved = False
         self.tutorial_hit = False
+        self.opening_age = 0.0
         if survival:
             self.phase = 'prepare'
             self.parts, self.energy = 18, 8
-            self.message('先建造防禦塔，再開始第 1 波', 'Build defenses, then start wave 1')
+
+    @property
+    def night_event(self):
+        return self.event == 'night'
+
+    @night_event.setter
+    def night_event(self, active):
+        self.event = 'night' if active else None
 
     @property
     def wave_total(self):
@@ -150,9 +170,19 @@ class Game:
         return None
 
     def queue_wave(self):
+        self.rush_count = 0
         if self.mode == 'endless':
             self.wave_queue = endless.make_wave(self.wave, self.rng)
             self.giant_slots = endless.giant_slots(self.wave, self.wave_queue, self.rng)
+            if self.event == 'bears':
+                self.rush_count = wave_events.rush_size(self.wave + 1)
+                self.wave_queue[:0] = [1] * self.rush_count
+                self.giant_slots = {i + self.rush_count for i in self.giant_slots}
+            elif self.event == 'mutation':
+                candidates = [i for i, kind in enumerate(self.wave_queue)
+                              if not ENEMY_KINDS[kind].boss and i not in self.giant_slots]
+                count = min(len(candidates), len(self.giant_slots))
+                self.giant_slots.update(self.rng.sample(candidates, count))
         else:
             self.giant_slots = set()
             self.wave_queue = list(self.waves[self.wave])
@@ -166,6 +196,7 @@ class Game:
         """Set up a safe, hands-on practice round before the real game."""
         self.reset()
         self.tutorial_active = True
+        self.opening_age = None
 
     def spawn_tutorial_target(self):
         """Place a stationary, low-health target within melee range."""
@@ -185,7 +216,12 @@ class Game:
             self.wave = max(0, int(wave))
         else:
             self.wave = max(0, min(len(self.waves) - 1, int(wave)))
+        self.event = self.next_event = None
+        self.boss_shifts.clear()
+        self.opening_age = None
+        self.level_fx_left = 0.0
         self.queue_wave()
+        self.reset_vending()
         self.enemies.clear()
         for tower in self.towers:
             if tower is not None and DEFENSES[tower.kind].mode == 'stun':
@@ -241,6 +277,7 @@ class Game:
     def advance_wave(self):
         if self.phase != 'prepare':
             return
+        self.opening_age = None
         self.clear_dog_effects()
         if self.mode != 'endless':
             self.reset_boss_attacks()
@@ -261,17 +298,27 @@ class Game:
             self.spawn_boss()
             return
         if self.mode == 'endless' or self.wave + 1 < len(self.waves):
+            self.event, self.next_event = self.next_event, None
             if not self.endless_ready:
                 self.wave += 1
                 self.queue_wave()
             self.endless_ready = False
-            self.night_event = self.next_night_event
-            self.next_night_event = False
+            self.reset_vending()
+            if self.event == 'festival':
+                self.parts += 8
+                self.energy += 4
             self.boss_spawned = False
             self.boss_preparation = False
             self.boss_phase = 0
             self.phase = 'combat'
             self.notice_left = 0.0
+
+    def reset_vending(self):
+        """Start a fresh production cycle only when the actual wave changes."""
+        for tower in self.towers:
+            if tower is not None and DEFENSES[tower.kind].mode == 'vending':
+                tower.batches_dispensed = 0
+                tower.wait = tower.wait_total = DEFENSES[tower.kind].interval
 
     def clear_dog_effects(self):
         """Discard bark animation timers when leaving combat."""
@@ -319,7 +366,9 @@ class Game:
         defense = DEFENSES[kind]
         if self.spend(defense.cost):
             self.towers[self.selected_pad] = Tower(
-                kind, hp=defense.durability, max_hp=defense.durability
+                kind, hp=defense.durability, max_hp=defense.durability,
+                wait=defense.interval if defense.mode == 'vending' else 0,
+                wait_total=defense.interval if defense.mode == 'vending' else 0,
             )
             self.message(f'已建造{defense.name[0]}', f'{defense.name[1]} built')
 
@@ -387,11 +436,28 @@ class Game:
                      f'{name_en} dismantled. Refunded {parts} parts and {energy} energy.')
         return True
 
-    def offer_upgrades(self):
+    @property
+    def reroll_cost(self):
+        return 2 + (self.level - 1) // 2
+
+    def roll_upgrades(self, exclude=()):
         pool = UPGRADES + ENDLESS_UPGRADES if self.mode == 'endless' else UPGRADES
         if self.player_melee_cooldown <= MIN_PLAYER_MELEE_COOLDOWN:
             pool = tuple(upgrade for upgrade in pool if upgrade.stat != 'player_melee_cooldown')
-        self.upgrade_choices = tuple(self.upgrade_rng.sample(pool, 3))
+        available = [upgrade for upgrade in pool if upgrade not in exclude]
+        return tuple(self.upgrade_rng.sample(available, 3))
+
+    def reroll_upgrades(self):
+        if self.phase != 'upgrade' or self.reroll_used or self.energy < self.reroll_cost:
+            return False
+        self.upgrade_choices = self.roll_upgrades(exclude=self.upgrade_choices)
+        self.energy -= self.reroll_cost
+        self.reroll_used = True
+        return True
+
+    def offer_upgrades(self):
+        self.reroll_used = False
+        self.upgrade_choices = self.roll_upgrades()
         self.phase = 'upgrade'
 
     def choose_upgrade(self, choice):
@@ -400,6 +466,7 @@ class Game:
         upgrade = self.upgrade_choices[choice]
         self.xp -= self.next_xp
         self.level += 1
+        self.level_fx_left = LEVEL_EFFECT_TIME
         self.next_xp = 100 + (self.level - 1) * 60
         new_value = getattr(self, upgrade.stat) + upgrade.amount
         if upgrade.stat == 'player_melee_cooldown':
@@ -423,7 +490,7 @@ class Game:
 
     def manual_attack(self):
         """Damage every enemy in the defender's circular melee radius."""
-        if self.phase != 'combat' or self.melee_wait > 0:
+        if self.phase != 'combat' or self.shifting or self.melee_wait > 0:
             return False
         self.melee_wait = self.player_melee_cooldown
         self.melee_flash = PLAYER_MELEE_FLASH_DURATION
@@ -505,6 +572,8 @@ class Game:
         length = hypot(dx, dy)
         if length:
             step = self.player_speed * dt / length
+            if self.event == 'rain':
+                step *= 0.85
             self.player_x, self.player_y = slide_past_circle(
                 old_x, old_y, dx * step, dy * step, self.base, BASE_RADIUS + PLAYER_RADIUS,
             )
@@ -540,6 +609,12 @@ class Game:
             if drop.flight_left > 0:
                 remaining.append(drop)
                 continue
+            if drop.snack and self.player_hp >= self.max_player_hp:
+                drop.attracted = False
+                drop.ground_age += pickup_dt
+                if drop.ground_age < DROP_DESPAWN_AFTER:
+                    remaining.append(drop)
+                continue
             travel = pickup_speed * pickup_dt
             dx, dy = self.player_x - drop.x, self.player_y - drop.y
             gap = hypot(dx, dy)
@@ -555,6 +630,11 @@ class Game:
                 remaining.append(drop)
                 continue
             if gap <= DROP_COLLECT_RANGE + travel:
+                if drop.snack:
+                    heal = min(SNACK_HEAL, self.max_player_hp - self.player_hp)
+                    self.player_hp += heal
+                    self.show_damage_number(self.player_x, self.player_y - 42, heal, '#85ffac')
+                    continue
                 self.pickup_pulses[drop.energy] = 1.0
                 if drop.energy:
                     self.energy += 1
@@ -596,7 +676,7 @@ class Game:
     def new_regular_enemy(self, kind_index, x, y, *, giant=False):
         kind = ENEMY_KINDS[kind_index]
         if self.mode == 'endless':
-            hp_scale = endless.NIGHT_HP_MULTIPLIER if self.night_event else 1
+            hp_scale = wave_events.hp_multiplier(self.event)
             hp = round(kind.hp * endless.enemy_hp_scale(self.wave) * hp_scale)
             if giant:
                 hp = round(hp * endless.GIANT_HP_MULTIPLIER)
@@ -610,7 +690,10 @@ class Game:
         if self.mode == 'endless' and ENEMY_KINDS[kind_index].boss:
             self.spawn_endless_boss(kind_index)
         else:
-            x, y = self.route_queue[self.spawned % len(self.route_queue)]
+            if self.spawned < self.rush_count:
+                x, y = self.entrances[self.bear_side * len(self.entrances) // 4]
+            else:
+                x, y = self.route_queue[(self.spawned - self.rush_count) % len(self.route_queue)]
             self.enemies.append(self.new_regular_enemy(
                 kind_index, x, y, giant=self.spawned in self.giant_slots,
             ))
@@ -648,8 +731,7 @@ class Game:
         x, y = endless.BOSS_ENTRANCES[state.entrance_index]
         hp = round(endless.boss_hp(self.wave, state.phase)
                    * ENEMY_KINDS[kind_index].hp / ENEMY_KINDS[BOSS_KIND].hp)
-        if self.night_event:
-            hp = round(hp * endless.NIGHT_HP_MULTIPLIER)
+        hp = round(hp * wave_events.hp_multiplier(self.event))
         boss = Enemy(kind_index, x, y, hp, hp, facing_right=self.base[0] > x)
         self.endless_boss_states[id(boss)] = state
         return boss
@@ -661,6 +743,17 @@ class Game:
         self.boss_encounters += 1
         name_zh, name_en = ENEMY_KINDS[kind_index].name
         self.message(f'{name_zh} 從外圍進場！', f'{name_en} has entered from the edge!')
+
+    @property
+    def shifting(self):
+        return bool(self.boss_shifts) and self.shift_age < BOSS_SHIFT_TIME
+
+    def record_shift(self, old, new, phase):
+        # Several bosses can lose a bar in the same simulation step.
+        if self.shift_age > 0:
+            self.boss_shifts.clear()
+        self.shift_age = 0.0
+        self.boss_shifts.append((old, new, phase))
 
     def advance_endless_boss_phases(self):
         for index, enemy in enumerate(self.enemies):
@@ -676,6 +769,7 @@ class Game:
                                     shark_wait=delay)
             self.enemies[index] = self.new_endless_boss(state, enemy.kind)
             self.enemies[index].control_count = enemy.control_count
+            self.record_shift(enemy, self.enemies[index], phase + 1)
             name_zh, name_en = ENEMY_KINDS[enemy.kind].name
             self.message(f'{name_zh} 第 {phase + 1} 階段從另一側進場！',
                          f'{name_en} has returned from another edge for phase {phase + 1}!')
@@ -722,6 +816,7 @@ class Game:
                 control_count=enemy.control_count,
             )
             phase_number = self.boss_phase + 1
+            self.record_shift(enemy, self.enemies[index], phase_number)
             if self.difficulty == 'hard':
                 self.message(
                     f'Boss 第 {phase_number} 條血量！隨機鎖定 {locked_count} 座防禦塔！',
@@ -772,12 +867,13 @@ class Game:
     def boss_attack_walls(self):
         for index, tower in enumerate(self.towers):
             if (tower is not None and not tower.locked and self.unlocked_pads[index]
-                    and DEFENSES[tower.kind].mode == 'wall'):
+                    and DEFENSES[tower.kind].durability):
                 yield index, self.pads[index]
 
     def scaled_enemy_damage(self, damage):
         if self.mode == 'endless':
-            return round(damage * endless.enemy_damage_scale(self.wave))
+            bonus = 1.15 if self.event == 'mutation' else 1
+            return round(damage * endless.enemy_damage_scale(self.wave) * bonus)
         return round(damage * (1.25 if self.difficulty == 'hard' else 1))
 
     def hurt_player_with_boss_attack(self, damage, source, effect):
@@ -938,7 +1034,7 @@ class Game:
         for index, tower in enumerate(self.towers):
             if not self.unlocked_pads[index]:
                 continue
-            if tower is None or tower.locked or DEFENSES[tower.kind].mode != 'wall':
+            if tower is None or tower.locked or not DEFENSES[tower.kind].durability:
                 continue
             wall_x, wall_y = self.pads[index]
             projection = (
@@ -958,7 +1054,14 @@ class Game:
         nearest = None
         nearest_gap = float('inf')
         for index, (x, y) in self.boss_attack_walls():
-            reach = wall_taunt_range(self.towers[index].upgrade_level)
+            tower = self.towers[index]
+            defense = DEFENSES[tower.kind]
+            if defense.mode == 'vending':
+                reach = defense.reach
+            elif defense.mode == 'wall' and self.mode == 'endless':
+                reach = wall_taunt_range(tower.upgrade_level)
+            else:
+                continue
             if reach <= 0:
                 continue
             dx, dy = x - enemy.x, y - enemy.y
@@ -986,6 +1089,8 @@ class Game:
             speed = kind.speed * endless.enemy_speed_scale(self.wave)
             if self.night_event:
                 speed *= endless.NIGHT_SPEED_MULTIPLIER
+            elif self.event == 'rain':
+                speed *= 0.8
             if kind.boss:
                 speed *= 1.75
             elif enemy.giant:
@@ -1033,6 +1138,8 @@ class Game:
     def damage_base(self, damage, source, impact):
         if self.dev_invincible or self.base_hp <= 0 or damage <= 0:
             return
+        if self.event == 'festival':
+            damage = max(1, round(damage * 0.7))
         self.show_damage_number(*self.base, min(self.base_hp, damage), '#ff2020')
         self.base_hp = max(0, self.base_hp - damage)
         self.add_attack_effect('structure_dust', source, impact, radius=36, duration=0.56)
@@ -1115,13 +1222,12 @@ class Game:
             if (wave is not None and wave.warning_progress is not None) or self.shark_attack_for(enemy):
                 continue
 
-            if self.mode == 'endless':
-                taunt = self.taunting_wall(enemy)
-                if taunt is not None:
-                    index, dx, dy, length = taunt
-                    gap = length - enemy.radius - 24
-                    self.approach_wall(enemy, kind, index, dx, dy, length, gap, dt)
-                    continue
+            taunt = self.taunting_wall(enemy)
+            if taunt is not None:
+                index, dx, dy, length = taunt
+                gap = length - enemy.radius - 24
+                self.approach_wall(enemy, kind, index, dx, dy, length, gap, dt)
+                continue
 
             if kind.targets_player:
                 dx, dy = self.player_x - enemy.x, self.player_y - enemy.y
@@ -1209,7 +1315,7 @@ class Game:
         return nearest
 
     def fire_player(self, aim):
-        if self.phase != 'combat' or self.attack_wait > 0:
+        if self.phase != 'combat' or self.shifting or self.attack_wait > 0:
             return False
         origin = self.player_x, self.player_y
         dx, dy = aim[0] - origin[0], aim[1] - origin[1]
@@ -1246,6 +1352,8 @@ class Game:
             if tower is None or tower.locked or not self.unlocked_pads[index]:
                 continue
             defense = DEFENSES[tower.kind]
+            if defense.mode == 'vending' and tower.batches_dispensed >= tower.upgrade_level:
+                continue
             tower.wait = max(0.0, tower.wait - dt)
             tower.effect = max(0.0, tower.effect - dt)
 
@@ -1253,6 +1361,14 @@ class Game:
                 continue
 
             level = tower.upgrade_level
+            if defense.mode == 'vending':
+                # Alternating parts and energy, plus one healing snack after the perk.
+                resources = [i % 2 == 1 for i in range(level + 1)]
+                self.scatter_drops(*pad, resources, snack=endless_mode and level >= PERK_LEVEL)
+                tower.batches_dispensed += 1
+                tower.wait = tower.wait_total = defense.interval
+                tower.attack_pose = AttackPose(lift=5, duration=0.28)
+                continue
             reach = tower_reach(defense, level, endless_mode)
             cooldown = tower_interval(defense.interval, level, endless_mode)
             if defense.mode == 'dog':
@@ -1460,7 +1576,7 @@ class Game:
                 first_wall_t = 2.0
                 for index, tower in enumerate(self.towers):
                     if (tower is None or tower.locked or not self.unlocked_pads[index]
-                            or DEFENSES[tower.kind].mode != 'wall'):
+                            or not DEFENSES[tower.kind].durability):
                         continue
                     wall_x, wall_y = self.pads[index]
                     wall_t, wall_hit = segment_hit(wall_x, wall_y, 24)
@@ -1521,8 +1637,8 @@ class Game:
 
         self.projectiles = remaining
 
-    def scatter_drops(self, x, y, energy_flags):
-        """Send one enemy's rewards in separate directions within the field."""
+    def scatter_drops(self, x, y, energy_flags, *, snack=False):
+        """Scatter loot around a defeated enemy or a vending machine."""
         left, top, width, height = self.field
         margin = 12
         min_x, max_x = left + margin, left + width - margin
@@ -1531,15 +1647,18 @@ class Game:
         y = max(min_y, min(max_y, y))
         rng = self.drop_rng
         heading = rng.uniform(0, tau)
-        spacing = tau / len(energy_flags)
-        for index, energy in enumerate(energy_flags):
+        count = len(energy_flags) + int(snack)
+        spacing = tau / count
+        for index in range(count):
+            is_snack = index == len(energy_flags)
+            energy = False if is_snack else energy_flags[index]
             angle = heading + index * spacing + rng.uniform(-0.28, 0.28)
             reach = rng.uniform(*DROP_BURST_DISTANCE)
             duration = rng.uniform(*DROP_BURST_TIME)
             landing_x = max(min_x, min(max_x, x + cos(angle) * reach))
             landing_y = max(min_y, min(max_y, y + sin(angle) * reach))
             self.drops.append(Drop(
-                x, y, energy=energy,
+                x, y, energy=energy, snack=is_snack,
                 flight_velocity=((landing_x - x) / duration, (landing_y - y) / duration),
                 flight_time=duration, flight_left=duration,
                 flight_peak=rng.uniform(*DROP_BURST_HEIGHT),
@@ -1624,7 +1743,10 @@ class Game:
 
     def finish_endless_wave(self):
         self.endless_cleared = self.wave + 1
-        self.next_night_event = not self.night_event and self.night_rng.random() < endless.NIGHT_CHANCE
+        self.next_event = wave_events.forecast(self.event_rng, self.endless_cleared + 1, self.event)
+        if self.next_event == 'bears':
+            self.bear_side = self.event_rng.randrange(4)
+        self.event = None
         self.phase = 'prepare'
         self.lake_frogs.clear()
         self.parts += 3 + self.endless_cleared // 4
@@ -1650,9 +1772,21 @@ class Game:
 
     def update(self, dt, dx, dy, time_scale=1.0):
         """Advance all movement, attacks, and cooldowns on scaled game time."""
-        dt *= time_scale
         if self.phase not in ('combat', 'prepare'):
             return
+        if self.boss_shifts:
+            self.shift_age += dt
+            if self.phase != 'combat' or self.shift_age >= BOSS_NOTICE_TIME:
+                self.boss_shifts.clear()
+            elif self.shifting:
+                return
+        if self.opening_age is not None:
+            self.opening_age += dt
+            duration = BUILD_HINT_TIME if self.mode == 'endless' else READY_TIME + START_TIME
+            if self.opening_age >= duration - 1e-9 or self.wave or self.boss_encounters:
+                self.opening_age = None
+        self.level_fx_left = max(0, self.level_fx_left - dt)
+        dt *= time_scale
         for number in self.damage_numbers:
             number.age += dt
         self.damage_numbers = [
@@ -1681,7 +1815,8 @@ class Game:
 
         self.elapsed += dt
         self.spawn_wait -= dt
-        if self.spawn_wait <= 0 and self.spawned < self.wave_total:
+        ready = self.opening_age is None or self.opening_age >= READY_TIME
+        if ready and self.spawn_wait <= 0 and self.spawned < self.wave_total:
             if self.mode == 'endless':
                 kind = self.wave_queue[self.spawned]
                 if ENEMY_KINDS[kind].boss:
@@ -1690,7 +1825,7 @@ class Game:
                     ready = sum(not ENEMY_KINDS[enemy.kind].boss for enemy in self.enemies) < (
                         endless.concurrent_regular_limit(self.wave)
                     )
-                interval = endless.spawn_interval(self.wave)
+                interval = 0.24 if self.spawned < self.rush_count else endless.spawn_interval(self.wave)
             else:
                 ready = True
                 interval = self.spawn_intervals[self.wave]
@@ -1713,6 +1848,8 @@ class Game:
         self.advance_boss_phase()
         self.remove_defeated()
         self.collect_drops(dt)
+        if self.shifting:
+            return
 
         if self.mode == 'endless':
             if self.spawned == self.wave_total and not self.enemies:

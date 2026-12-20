@@ -13,6 +13,8 @@ TITLE_BACKGROUND = NEW_IMAGE_DIR / "title_sunset.png"
 
 # All runtime artwork is kept together in assets/images(new).
 ARTWORK_FILES = {
+    "vending_machine": NEW_IMAGE_DIR / "vending_machine.png",
+    "snack": NEW_IMAGE_DIR / "snack.png",
     "field1": NEW_IMAGE_DIR / "field1_bg.png",
     "field2": NEW_IMAGE_DIR / "field2_bg.png",
     "auditorium_logo": NEW_IMAGE_DIR / "auditorium_pixel.png",
@@ -42,6 +44,8 @@ ARTWORK_FILES = {
 }
 
 SPRITE_SIZES = {
+    "vending_machine": (41, 68),
+    "snack": (19, 22),
     "field1": (810, 553),
     "field2": (810, 553),
     "auditorium_logo": (126, 84),
@@ -85,6 +89,8 @@ SPRITE_CROP_ALPHA = {
 
 # Source boxes trim transparent margins consistently in both renderers.
 SPRITE_SOURCE_BOXES = {
+    "vending_machine": (74, 60, 951, 1507),
+    "snack": (186, 124, 1062, 1147),
     "wall": (45, 69, 1639, 903),
     "defender_melee": (14, 35, 1116, 1282),
     "lake": (100, 74, 1461, 896),

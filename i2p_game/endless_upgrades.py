@@ -33,11 +33,13 @@ def tower_upgrade_cost(level, endless=False):
     if level < 3:
         return UPGRADE_COSTS[level - 1]
     if endless:
-        return 3 * level + 2, 2 * level
+        return level + 1, 3 * level + 2
     return None
 
 
 def tower_reach(definition, level, endless=False):
+    if definition.mode == 'vending':
+        return definition.reach
     if not definition.reach:
         return 0
     return (definition.reach + 22 * (level >= 2) + 18 * (level >= 3)
@@ -90,6 +92,10 @@ def tower_perk_text(definition, level, endless=False):
     next_level = level + 1
     unlocks = endless and next_level == PERK_LEVEL
     mode = definition.mode
+    if mode == 'vending':
+        if unlocks:
+            return '每波 +1 次・解鎖零食', '+1 batch + snacks'
+        return '每波 +1 次・每次 +1 份', '+1 batch, +1 drop'
     if mode == 'wall' and endless and next_level >= PERK_LEVEL:
         if unlocks:
             return '解鎖嘲諷', 'Unlocks taunt'

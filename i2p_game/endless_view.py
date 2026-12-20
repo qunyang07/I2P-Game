@@ -218,7 +218,7 @@ def _draw_minimap(canvas, bounds, view, field, player, base, enemies, bosses, dr
         if drop.blink_hidden:
             continue
         dx, dy = marker((drop.x, drop.y))
-        color = energy_color if drop.energy else parts_color
+        color = '#ff697c' if drop.snack else energy_color if drop.energy else parts_color
         canvas.rect(dx - 2, dy - 2, 4, 4, color)
     enemy_color = '#f2a65a'
     for enemy in enemies:
