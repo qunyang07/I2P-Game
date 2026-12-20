@@ -4,7 +4,7 @@ A bilingual defense game set at the NTHU Auditorium. Protect the auditorium, col
 
 ## Run
 
-Install Pygame from the project folder.
+Use Python 3.10 or newer. From the project folder, install Pygame.
 
 ```sh
 python -m pip install pygame
@@ -15,11 +15,20 @@ python -m pip install pygame
 
 Both commands launch the same game. English, Latin text, and numbers use the bundled bold GNU Unifont pixel font, while Traditional Chinese uses its T-source build.
 
+## First round
+
+Open the guided tutorial to practice movement, melee, collecting drops, building, upgrading, and repairing. Press **H** on the main menu for the controls sheet.
+
+- You start in front of the auditorium. Walk around its circular boundary or move diagonally to slide along it. A direct approach stops at the edge.
+- Watch for gold gears and purple crystals. Move close to collect them. The matching resource counter lights up when each pickup arrives.
+- During preparation, select a site and choose a defense. Hover over a defense or focus it with the keyboard to see its picture and effects. A white circle marks the selected tower's range. A light blue circle marks Steak's collection range once unlocked.
+- Keep both health bars above zero. If either reaches zero, the camera zooms in on the fallen defender or exploding auditorium. The defeat animation plays at half speed even during a 2× run. The results buttons activate when the panel settles.
+
 ## Game modes
 
-- **Standard · Normal** has five waves and a final Boss encounter. The battlefield background changes at wave 4.
+- **Standard · Normal** has five waves and a final Boss encounter. Both Standard difficulties switch to a night backdrop with occasional lightning from wave 4. The night bonuses below apply only to Endless events.
 - **Standard · Hard** has eight waves, with Tung Tung Tung Sahur on wave 5 and Tralalero Tralala on wave 8. It adds two purchasable build sites and makes enemies more dangerous.
-- **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1312 × 912 map. The minimap shows the defender and the auditorium, with red dots for live Bosses. There are 32 build sites, including 12 unlocked inner sites, 16 purchasable middle-ring sites, and 4 purchasable sites beyond the middle ring, one toward each map corner. The pixel-art scenery thins out from the center into open grass in both palettes.
+- **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1312 × 912 map. The minimap shows the defender, the auditorium, enemies, and resource drops. Red diamonds mark live Bosses. There are 32 build sites, including 12 unlocked inner sites, 16 purchasable middle-ring sites, and 4 purchasable sites beyond the middle ring, one toward each map corner. The pixel-art scenery thins out from the center into open grass in both palettes.
 
 Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting on wave 15, Bosses can appear alongside regular enemies. Tralalero Tralala joins Tung Tung Tung Sahur on Boss waves from wave 20. These waves feature two Bosses, rising to three from wave 40. Each Boss advances through its own three stages. The run ends when either the defender or the auditorium runs out of health, and the results screen shows how many waves you cleared.
 
@@ -37,18 +46,28 @@ Scores are stored locally in your home directory under `.i2p_game/leaderboard.sq
 
 | Action | Input |
 | --- | --- |
-| Move | WASD |
+| Move | WASD. Combine two directions to move diagonally. |
+| Pick up parts or energy | Walk near a drop. No click is needed. |
 | Melee attack | Press Space or right-click the battlefield in either mode. Left-click also works in Standard. |
 | Ranged attack | Automatic in Standard. Aim with the cursor and click or hold the left mouse button in Endless. |
 | Zoom between follow view and full map | Mouse wheel in Endless. Scroll up to zoom in and down to zoom out. |
 | Select a build site during preparation | Click a site, press Left or Right, or press P to cycle |
+| Unlock a site | Click a locked site during preparation to pay the displayed cost in parts and energy. |
+| Choose a level-up | Press 1–3 or click a card. |
 | Select or build a defense | Up or Down to select a defense, Enter to build with the site selected, or press 1–5 to build directly. You can also use the defense buttons. |
 | Repair the auditorium or upgrade a defense | R to repair, U to upgrade |
 | Dismantle the selected defense | Delete, then confirm |
 | Start the next wave | Backspace |
 | Change game speed | Q to cycle 1×, 1.5×, and 2× |
 | Navigate menus | Tab or Shift+Tab to move focus, Enter to activate, and Esc to go back or pause |
+| Restart | R while paused or on the results screen |
 | Open the guide from the main menu | H |
+
+## Visual and audio cues
+
+- A successful melee input switches NaiFrog to a fighting stance and plays a laugh. Pressing the attack key during cooldown does not replay the sound. The game can run without an audio device.
+- The traffic light sends out a yellow-green wave. Enemy hits kick up dust at the wall or auditorium, and a destroyed wall produces a larger cloud. A red flash around the battlefield warns of auditorium damage.
+- A name banner and brief camera shake announce each new Boss. Watch for flying debris when Tung Tung Tung Sahur arrives and water spray when Tralalero Tralala arrives.
 
 ## Developer mode
 
@@ -72,4 +91,14 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 - `i2p_game/interface.py` handles menus, the tutorial, the HUD, and battlefield drawing.
 - `i2p_game/endless.py`, `endless_upgrades.py`, `endless_terrain.py`, and `endless_view.py` handle Endless waves, upgrades, terrain, the camera, and the minimap.
 - The `boss_*.py`, `defender_walk.py`, and `combat_fx.py` modules contain the special attacks, sprite animation, and combat effects.
-- `i2p_game/artwork.py` maps runtime images from `assets/images(new)/` to their in-game sizes.
+- `i2p_game/scene_fx.py` controls footsteps, lightning, Boss entrances, and defeat sequences. `signal_wave.py` draws traffic-light waves and `resource_icons.py` draws the pixel icons for parts and energy.
+- `i2p_game/artwork.py` maps game images and the title background to `assets/images(new)/`. Both renderers use the same image set, including `Naifrog_fight.png`, `wall-pixel.png`, and `cheng-kung-lake-blue.png`.
+- `assets/audio/naifrog_laughing.mp3` supplies the melee sound. The bundled fonts are in `assets/fonts/`.
+
+## Tests
+
+Run the regression suite from the project folder.
+
+```sh
+python -m unittest discover
+```
