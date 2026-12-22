@@ -40,3 +40,15 @@ class CombatContactTests(unittest.TestCase):
         game.update_projectiles(0.01)
         self.assertLessEqual(enemy.hp, 0)
         self.assertFalse(game.projectiles)
+
+    def test_shot_hits_first_surface_even_with_a_farther_center(self):
+        for steps in (1, 10):
+            with self.subTest(steps=steps):
+                game = self.game
+                grazing = Enemy(1, 310, 315, 32, 32)
+                direct = Enemy(0, 318, 300, 64, 64)
+                game.enemies = [grazing, direct]
+                game.projectiles = [Projectile(290, 300, 600, 0, 10, 0, 0)]
+                for _ in range(steps):
+                    game.update_projectiles(0.05 / steps)
+                self.assertEqual((grazing.hp, direct.hp), (32, 54))

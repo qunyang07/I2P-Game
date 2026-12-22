@@ -1,7 +1,7 @@
 """Wave progression, combat, economy, and upgrade rules."""
 
 import random
-from math import cos, hypot, sin, tau
+from math import cos, hypot, sin, sqrt, tau
 
 from . import endless, signal_wave, wave_events
 
@@ -1548,13 +1548,19 @@ class Game:
                 return start_x + t * dx, start_y + t * dy
 
             def segment_hit(cx, cy, radius):
-                if segment_length_squared:
-                    t = max(0.0, min(1.0, ((cx - start_x) * dx + (cy - start_y) * dy)
-                                          / segment_length_squared))
-                else:
-                    t = 0.0
-                px, py = point_at(t)
-                return t, distance(px, py, cx, cy) <= radius + projectile.radius
+                # Compare entry times, not the closest approach to each center.
+                ox, oy = cx - start_x, cy - start_y
+                gap = ox * ox + oy * oy - (radius + projectile.radius) ** 2
+                if gap <= 0:
+                    return 0.0, True
+                projection = ox * dx + oy * dy
+                if projection <= 0:
+                    return 0.0, False
+                discriminant = projection * projection - segment_length_squared * gap
+                if discriminant < 0:
+                    return 0.0, False
+                t = gap / (projection + sqrt(discriminant))
+                return t, t <= 1.0
 
             intercept_t = 2.0
             if projectile.target_type in ('base', 'player'):
