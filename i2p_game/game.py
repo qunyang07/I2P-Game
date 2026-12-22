@@ -1628,6 +1628,9 @@ class Game:
                                 self.damage_enemy(enemy, projectile.splash_damage, (impact_x, impact_y))
                     continue
 
+            # A point-blank volley can outlive its target in this same tick.
+            if projectile.vx == 0 and projectile.vy == 0:
+                continue
             projectile.x, projectile.y = end_x, end_y
             projectile.traveled += hypot(dx, dy)
             field_left, field_top, field_width, field_height = self.field

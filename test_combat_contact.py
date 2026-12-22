@@ -3,7 +3,7 @@ import unittest
 
 from i2p_game.config import DEFENSES
 from i2p_game.game import Game
-from i2p_game.models import Enemy, Tower
+from i2p_game.models import Enemy, Projectile, Tower
 
 
 class CombatContactTests(unittest.TestCase):
@@ -31,3 +31,12 @@ class CombatContactTests(unittest.TestCase):
         game.attack(0.01)
         self.assertLessEqual(enemy.hp, 0)
         self.assertEqual((enemy.x, enemy.y), (x + 10, y))
+
+    def test_stationary_volley_resolves_once(self):
+        game = self.game
+        enemy = Enemy(0, 300, 300, 1, 64)
+        game.enemies = [enemy]
+        game.projectiles = [Projectile(300, 300, 0, 0, 10, 0, 0) for _ in range(2)]
+        game.update_projectiles(0.01)
+        self.assertLessEqual(enemy.hp, 0)
+        self.assertFalse(game.projectiles)
