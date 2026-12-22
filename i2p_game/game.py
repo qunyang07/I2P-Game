@@ -1233,7 +1233,7 @@ class Game:
                 dx, dy = self.player_x - enemy.x, self.player_y - enemy.y
                 length = hypot(dx, dy)
                 attack_distance = enemy.radius + 15
-                if length > attack_distance:
+                if length > attack_distance + 1e-9:
                     speed = self.enemy_speed(enemy, kind)
                     travel = min(length - attack_distance, speed * dt)
                     self.move_enemy(enemy, dx, dy, length, travel)
