@@ -41,8 +41,10 @@ class HitFeedbackTests(unittest.TestCase):
         game = Game()
         game.reset()
         direct = Enemy(0, 300, 200, 80, 80, giant=True)
-        egg = Enemy(NAIMOUSE_KIND, 300, 232, 30, 30, hatch_left=2)
-        game.enemies = [direct, egg]
+        # Splash is centered at first contact with the giant's right edge.
+        egg = Enemy(NAIMOUSE_KIND, 329, 232, 30, 30, hatch_left=2)
+        outside = Enemy(NAIMOUSE_KIND, 300, 232, 30, 30, hatch_left=2)
+        game.enemies = [direct, egg, outside]
         for shot in range(2):
             game.projectiles.append(Projectile(360, 200, -600, 0, 20, 10, 38))
             game.update_projectiles(0.1)
@@ -51,6 +53,8 @@ class HitFeedbackTests(unittest.TestCase):
                 self.assertGreater(hit_feedback(egg.hit_pose)[1], 0)
             game.update_attack_animation(0.1)
         self.assertEqual((direct.hp, egg.hp), (40, 10))
+        self.assertEqual(outside.hp, 30)
+        self.assertIsNone(outside.hit_pose)
         self.assertEqual(len(game.damage_numbers), 4)
         self.assertIsNone(direct.hit_pose)
         self.assertIsNone(egg.hit_pose)

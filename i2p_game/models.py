@@ -44,6 +44,7 @@ class Enemy:
     is_clone: bool = False
     control_count: int = 0
     hit_pose: AttackPose | None = field(default=None, compare=False)
+    mark_left: float = 0.0
 
     @property
     def is_milk_egg(self):
@@ -163,6 +164,9 @@ class Projectile:
     target_type: str = 'enemies'
     color: str = '#78d7ff'
     traveled: float = 0.0
+    owner: str = 'tower'
+    pierces: int = 0
+    hit_targets: list = field(default_factory=list, compare=False)
 
     @property
     def visual_style(self):

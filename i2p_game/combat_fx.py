@@ -4,6 +4,7 @@ from functools import lru_cache
 from math import cos, hypot, pi, sin, tau
 
 from .boss_fx import draw_slam
+from .tower_fx import draw_water
 from .config import NIULAI_PROJECTILE_COLOR
 
 
@@ -15,6 +16,7 @@ SCARLET = ('#591a2d', NIULAI_PROJECTILE_COLOR, '#ffe0d9')
 AQUA = ('#22536b', '#4bd3df', '#d9ffff')
 STONE = ('#34434a', '#839395', '#fff3cd')
 SIGNAL = ('#49751c', '#caff46', '#ffffb6')
+BARK = ('#81919f', '#dce9ef', '#ffffff')
 MINT = ('#26584c', '#7ff1b0', '#efffe4')
 
 BOLT_RIM = tuple((cos(i * tau / 24), sin(i * tau / 24)) for i in range(24))
@@ -249,22 +251,6 @@ class CombatEffects:
             ), light if progress < 0.58 else mid, outline=dark)
         self.sparks(point, progress, palette, 24, count=5, turn=0.4)
 
-    def splash(self, point, radius, progress):
-        x, y = point
-        dark, mid, light = AQUA
-        self.ring(point, radius * (0.22 + 0.78 * progress), mid, height=0.55)
-        self.ring(point, radius * (0.10 + 0.56 * progress), dark, height=0.55, turn=0.18)
-        height = 31 * sin(pi * progress)
-        for index in range(-2, 3):
-            spread = index * (3 + 5 * progress)
-            top = y - height * (1.0 - abs(index) * 0.16)
-            self.canvas.polygon((
-                (x + spread - 5, y), (x + spread - 3, top + 8),
-                (x + spread, top), (x + spread + 3, top + 7), (x + spread + 5, y),
-            ), mid, outline=dark)
-            self.canvas.rect(x + spread - 1, top - 4, 2, 4, light)
-        self.sparks((x, y - 6), progress, AQUA, radius, count=6)
-
     def muzzle(self, point, aim, progress, palette, size):
         dark, mid, light = palette
         center = shift(point, aim, 10 + 6 * progress)
@@ -355,10 +341,9 @@ class CombatEffects:
         elif style == 'stop_hit':
             self.sparks((point[0], point[1] - 10), progress, SIGNAL, 23, count=6)
         elif style == 'lake_ripple':
-            self.ring(origin, effect.radius * (0.28 + 0.72 * progress), AQUA[1])
-            self.ring(origin, effect.radius * (0.16 + 0.51 * progress), AQUA[0], turn=0.24)
+            draw_water(self.canvas, origin, effect.radius, progress, jade=True)
         elif style == 'splash':
-            self.splash(point, effect.radius, progress)
+            draw_water(self.canvas, point, effect.radius, progress, burst=True)
         elif style == 'structure_dust':
             layer = dust_frame(round(progress * 23), aim[0] < 0)
             size = effect.radius * 2
@@ -367,8 +352,8 @@ class CombatEffects:
             for side in (-5, 0, 5):
                 self.canvas.line(shift(origin, aim, -4 + 6 * progress, side),
                                  shift(point, aim, -5 - 7 * progress, side),
-                                 GOLD[2 if progress < 0.65 else 0], width=2)
-            self.sparks(point, progress, GOLD, 19, count=5, turn=0.35)
+                                 BARK[2 if progress < 0.65 else 1], width=2)
+            self.sparks(point, progress, BARK, 19, count=5, turn=0.35)
         elif style in ('defender_cast', 'niulai_cast', 'egg_cast'):
             palette, size = {
                 'defender_cast': (BLUE, 10), 'niulai_cast': (SCARLET, 13),
@@ -446,13 +431,3 @@ class CombatEffects:
             end = shift(tip, aim, -length)
             self.canvas.line(tip, end, GOLD[0], width=3)
             self.canvas.line(tip, shift(tip, aim, -length * 0.67), GOLD[1], width=2)
-
-    def bark(self, x, y, remaining):
-        self.canvas.image('bark', x - 17, y - 55)
-        offset = 6 * (1 - remaining)
-        for side in (-1, 1):
-            for row in range(2):
-                start = (x + side * (18 + offset), y - 46 + row * 7)
-                end = (start[0] + side * (9 - row * 2), start[1] - 4 + row * 7)
-                self.canvas.line(start, end, GOLD[0], width=3)
-                self.canvas.line(start, end, GOLD[2], width=1)

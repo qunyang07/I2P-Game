@@ -5,7 +5,7 @@ from re import split
 from textwrap import wrap
 from time import monotonic
 
-from . import endless, wave_events
+from . import endless, relic_fx, relic_view, wave_events
 from .boss_fx import club_strength, draw_club_trail, draw_crack_wave, draw_orbit_egg
 from .boss_walk import frame_at
 from .defender_walk import frame_at as defender_frame_at
@@ -21,7 +21,7 @@ from .config import (
     UPGRADE_COSTS, standard_boss_hp,
 )
 from .endless_upgrades import (
-    steak_loot_range, tower_perk_text, tower_reach,
+    PERK_LEVEL, steak_loot_range, tower_perk_text, tower_reach,
     tower_upgrade_cost,
 )
 from .endless_terrain import draw_terrain
@@ -133,6 +133,8 @@ class Interface:
         self.tutorial_shown_step = None
         self.tutorial_transition_left = 0.0
         self.shown_upgrade_choices = None
+        self.shown_relic_choices = None
+        self.dash_requested = False
         self.event_alert = None
         self.game_speed = 1.0
         self.game_speeds = (1.0, 1.5, 2.0)
@@ -525,6 +527,8 @@ class Interface:
 
     def reset_session_controls(self):
         self.stop_melee_sound()
+        self.shown_relic_choices = None
+        self.dash_requested = False
         self.scene = SceneEffects()
         self.recorded_score_id = None
         self.keys.clear()
@@ -576,6 +580,14 @@ class Interface:
         self.choosing_difficulty = False
         self.buttons.clear()
         self.focused_button_index = 0
+
+    def select_relic(self, slot):
+        if self.shown_relic_choices is not self.game.relics.choices:
+            return
+        if self.game.relics.choose(self.game, slot):
+            self.shown_relic_choices = None
+            self.focused_button_index = None
+            self.buttons.clear()
 
     def select_player_upgrade(self, slot=None):
         # A queued input must still refer to the cards last drawn on screen.
@@ -1010,6 +1022,8 @@ class Interface:
                 self.cycle_game_speed()
             elif phase == 'combat' and key == 'space':
                 self.perform_melee()
+            elif phase == 'combat' and key in ('shift', 'left shift', 'right shift', 'shift_l', 'shift_r'):
+                self.dash_requested = True
             elif phase == 'prepare':
                 if key == 'backspace':
                     self.start_next_wave()
@@ -1042,6 +1056,11 @@ class Interface:
                 elif key in ('1', '2', '3', '4', '5', '6'):
                     self.build_defense(int(key) - 1)
             self.advance_tutorial()
+        elif phase == 'relic':
+            if key in ('1', '2', '3'):
+                self.select_relic(int(key) - 1)
+            elif key in ('left', 'right', 'up', 'down'):
+                self.move_button_focus(-1 if key in ('left', 'up') else 1)
         elif phase == 'upgrade' and key == 'r':
             self.select_player_upgrade()
         elif phase == 'upgrade' and key in ('1', '2', '3'):
@@ -1209,6 +1228,8 @@ class Interface:
         return top + offset, thumb, travel
 
     def move_pointer(self, x, y):
+        if self.game.phase == 'relic' and self.pointer != (x, y):
+            self.focused_button_index = None
         self.pointer = (x, y)
         if self.scroll_grab is None:
             return
@@ -1358,6 +1379,10 @@ class Interface:
             keys = self.keys | set(movement_keys)
         dx = int('d' in keys) - int('a' in keys)
         dy = int('s' in keys) - int('w' in keys)
+        if self.dash_requested:
+            self.dash_requested = False
+            if not self.developer_open:
+                self.game.relics.start_dash(self.game, dx, dy)
         base_hp = self.game.base_hp
         if not self.developer_open:
             old_position = self.game.player_x, self.game.player_y
@@ -1439,7 +1464,16 @@ class Interface:
                     self.draw_slot_number(x, y, str(index + 1), 17, MUTED)
                 else:
                     self.draw_slot_number(x, y - 13, str(index + 1), 12, GOLD)
-        # The pulse travels across the ground, below labels, buildings and actors.
+        # Ground pulses travel below labels, buildings and actors.
+        if game.phase == 'combat':
+            for (x, y), tower in zip(self.visible_pads(), game.towers):
+                if tower is None or tower.effect <= 0:
+                    continue
+                defense = DEFENSES[tower.kind]
+                if defense.mode == 'dog':
+                    reach = tower_reach(defense, tower.upgrade_level, endless_mode)
+                    progress = 1 - tower.effect / DOG_EFFECT_DURATION
+                    draw.signal_wave(x, y, reach, progress, shockwave=True)
         for effect in game.attack_effects:
             if effect.style == 'stop_wave':
                 self.combat_fx.draw(effect)
@@ -1449,7 +1483,7 @@ class Interface:
         if (isinstance(draw, WorldCanvas) and draw.text_camera is not None
                 and game.phase not in ('loss', 'score_entry')):
             self.draw_damage_numbers(camera)
-        if game.dev_invincible:
+        if game.dev_invincible or game.relics.hall_guard:
             self.draw_invincibility_shield((base_x, base_y - 2), 58)
         if game.base_hp == 0 and self.scene.motion_time >= 0.12:
             self.scene.draw_ruins(draw, base_x, base_y)
@@ -1536,12 +1570,17 @@ class Interface:
                 draw.text(x, y, value, size, color, 'center')
         self.slot_numbers.clear()
 
+    @staticmethod
+    def tower_artwork(tower):
+        base = DEFENSES[tower.kind].artwork
+        return f'{base}_lv4' if tower.upgrade_level >= PERK_LEVEL else base
+
     def draw_tower(self, x, y, tower):
         draw = self.canvas
         defense = DEFENSES[tower.kind]
         pose_x, pose_y = posed_position(x, y, tower.attack_pose)
         owner = id(tower)
-        draw.sprite(defense.artwork, pose_x, pose_y + 22, slot_owner=owner)
+        draw.sprite(self.tower_artwork(tower), pose_x, pose_y + 22, slot_owner=owner)
         level = str(tower.upgrade_level)
         # Keep the level badge clear of the wall's printed banner and seal.
         label_x, label_y = (x + 28, y - 26) if defense.mode == 'wall' else (x + 17, y - 17)
@@ -1558,7 +1597,7 @@ class Interface:
         if tower.max_hp:
             self.bar(x - 24, y + 23, 48, 4, tower.hp / tower.max_hp, RED)
         if tower.effect > 0 and defense.mode == 'dog' and self.game.phase == 'combat':
-            self.combat_fx.bark(pose_x, pose_y, tower.effect / DOG_EFFECT_DURATION)
+            draw.image('bark', pose_x - 17, pose_y - 55)
         exhausted = defense.mode == 'vending' and tower.batches_dispensed >= tower.upgrade_level
         if not exhausted and tower.wait > 0 and tower.wait_total > 0:
             self.cooldown_ring(x, y, 27.5,
@@ -1566,7 +1605,11 @@ class Interface:
 
     def draw_entities(self, camera=None):
         draw, game = self.canvas, self.game
+        if game.relics.owned:
+            relic_fx.draw_aura(draw, game)
         for effect in game.attack_effects:
+            if effect.style in ('rift', 'quake'):
+                relic_fx.draw_effect(draw, effect)
             if effect.style in GROUND_EFFECTS and effect.style != 'stop_wave':
                 if effect.style == 'defeat' and camera and not camera.contains(*effect.origin, margin=80):
                     continue
@@ -1717,6 +1760,8 @@ class Interface:
                     center_y = lamp_top + lamp_height * (lamp_index + 0.5) / 3
                     draw.circle(lamp_left + lamp_width / 2, center_y,
                                 bulb_radius, color if lamp_color == color else inactive)
+            if enemy.mark_left:
+                relic_fx.draw_mark(draw, pose_x, sprite_top - 14)
             if enemy.giant:
                 self.bar(pose_x - 26, sprite_top - 9, 52, 6,
                          enemy.hp / enemy.max_hp, '#ffa137', border=1)
@@ -1753,7 +1798,9 @@ class Interface:
                 self.scene.draw_explosion(self, *game.base)
             return
         for effect in game.attack_effects:
-            if effect.style not in GROUND_EFFECTS:
+            if effect.style not in GROUND_EFFECTS and effect.style not in ('rift', 'quake'):
+                if game.relics.owned and relic_fx.draw_effect(draw, effect):
+                    continue
                 self.combat_fx.draw(effect)
         if not isinstance(draw, WorldCanvas) or draw.text_camera is None:
             self.draw_damage_numbers(camera)
@@ -1763,7 +1810,7 @@ class Interface:
         x, y = game.player_x, game.player_y
         pose_x, pose_y = posed_position(x, y, game.player_attack_pose)
         sprite_top = pose_y - 77  # Defender sprite is 84 px tall with a 7 px foot offset.
-        if game.dev_invincible:
+        if game.dev_invincible or game.relics.revive_guard or game.relics.dash_left:
             self.draw_invincibility_shield((pose_x, pose_y - 34), 43)
         eggs = game.player_orbit_positions()
         for egg_x, egg_y in eggs:
@@ -1784,6 +1831,8 @@ class Interface:
         if game.phase not in ('loss', 'score_entry'):
             for energy, left in game.pickup_pulses.items():
                 self.combat_fx.pickup(pose_x, pose_y, energy, left)
+        if game.relics.owned:
+            relic_fx.draw_power(draw, game)
         self.bar(pose_x - 21, sprite_top - 7, 42, 5,
                  game.player_hp / game.max_player_hp, BLUE, border=1)
 
@@ -2145,6 +2194,9 @@ class Interface:
         else:
             self.label(868, 399, '自動遠程射擊；近戰需手動', 'Auto ranged; melee is manual', 14, MUTED)
             self.label(868, 430, 'Space / 左鍵 / 右鍵  範圍近戰', 'Space / LMB / RMB  Area melee', 15, GOLD)
+        if game.relics.owned:
+            relic_view.draw_collection(self)
+            return
         self.label(868, 478, 'WASD 移動', 'WASD to move', 15)
         self.label(868, 511, '靠近零件或能量會自動吸取', 'Nearby drops fly to you', 14, MUTED)
         self.label(868, 544, 'Tab 切換；Enter 選取；Esc 暫停',
@@ -2420,7 +2472,7 @@ class Interface:
             self.label(x, y, *heading, 20, accent)
             self.canvas.rect(x, y + 17, 448, 2, accent)
             for index, (zh, en, keys_zh, keys_en) in enumerate(rows):
-                row_y = y + 42 + index * 36
+                row_y = y + 42 + index * (28 if len(rows) > 8 else 36)
                 self.label(x, row_y, zh, en, 16, TEXT)
                 self.draw_key_hint(x + 181, row_y, keys_zh, keys_en, 15, MUTED)
 
@@ -2433,6 +2485,8 @@ class Interface:
             ('無限模式射擊', 'Endless shooting', '滑鼠瞄準，點擊或按住左鍵', 'Aim, then click or hold [LMB]'),
             ('無限模式縮放', 'Endless zoom', '滾輪上滑放大，下滑縮小', 'Wheel up / down to zoom in / out'),
             ('角色升級時選技能', 'Choose an upgrade', '[1] 至 [3] 選擇，[R] 重抽一次', '[1]–[3] choose, [R] reroll once'),
+            ('遺物三選一', 'Relic choice', '[1] 至 [3] 或點選卡片', '[1]–[3] or click a card'),
+            ('深海突襲', 'Abyssal Dash', '取得後移動時按 [Shift]', 'Once acquired, move + [Shift]'),
         ))
         section(600, 144, ('備戰與建造', 'Preparation and building'), GOLD, (
             ('選擇塔位', 'Select a pad', '[←][→]、[P] 或點選塔位', '[←][→], [P] or click a pad'),
@@ -2969,7 +3023,7 @@ class Interface:
         self.overlay(348, 224, 456, 270)
         self.label(576, 261, '拆除防禦設施', 'Dismantle defense', 24, TEXT, 'center')
         self.pixel_frame((389, 292, 74, 74), FRAME_INSET, defense.color)
-        self.canvas.portrait(defense.artwork, 396, 299, 60)
+        self.canvas.portrait(self.tower_artwork(tower), 396, 299, 60)
         self.label(480, 313,
                    f'{defense.name[0]} Lv.{tower.upgrade_level}（建造點 {index + 1}）',
                    f'{defense.name[1]} Lv.{tower.upgrade_level} (Pad {index + 1})', 15)
@@ -3338,6 +3392,8 @@ class Interface:
             self.draw_encyclopedia()
         elif game.phase == 'upgrade':
             self.draw_upgrade()
+        elif game.phase == 'relic':
+            relic_view.draw_choice(self)
         elif game.phase == 'pause':
             # Preparation controls were drawn behind the pause overlay.
             self.buttons.clear()

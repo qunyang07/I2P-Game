@@ -34,6 +34,21 @@ Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting
 
 From Endless wave 11, one random regular enemy becomes a giant. The number increases by one every five waves, capped at 10% of regular spawns. Giants have orange health bars, 2.5× normal HP and 70% movement speed. Defeating one releases two regular enemies of the same type. Both must be defeated to clear the wave.
 
+## Boss relics
+
+Hard grants a relic after the first boss on wave 5. Endless grants one choice per defeated boss, even when multiple bosses fall together. Normal has no relics. Finish all three health bars to earn a choice. Combat pauses while you choose, and any pending level-ups follow the relics.
+
+Each draft offers one power from the defeated boss and two shared powers while available. Acquired relics last for this run and never repeat, including spent one-use powers. Shared powers replace exhausted boss options. If fewer than three eligible choices remain, free stat boosts fill the empty slots without consuming XP. Hover over the icons in the combat panel to see effects and cooldowns.
+
+| Source | Powers |
+| --- | --- |
+| Ranged | Chain Lightning, Piercing Shots, Mirror Image |
+| Melee | Aftershock, Vampiric Fist, Battle Instinct |
+| Survival | Aegis, Second Life, Guardian’s Oath |
+| Defense | Command Aura, Focus Fire, Field Engineer |
+| Tung Tung Tung Sahur | Earthsplitter, Egg Barrage |
+| Tralalero Tralala | Abyssal Dash, Undertow |
+
 ## Endless wave events
 
 Wave 1 is always clear. Preparation shows the next event, and the start button keeps its name after the forecast fades. Events last one wave, never stack, and cannot repeat immediately. Night has a 12% chance after a daytime wave. Another 33% of rolls select one of the other eligible events with equal probability.
@@ -58,6 +73,8 @@ Scores are stored locally in your home directory under `.i2p_game/leaderboard.sq
 | Action | Input |
 | --- | --- |
 | Move | WASD. Combine two directions to move diagonally. |
+| Choose a relic | Click a card, press 1–3, or select with arrows and press Enter. |
+| Abyssal Dash | After taking this relic, press Shift while moving. Cooldown is 5 seconds. |
 | Pick up parts or energy | Walk near a drop. No click is needed. |
 | Melee attack | Press Space or right-click the battlefield in either mode. Left-click also works in Standard. |
 | Ranged attack | Automatic in Standard. Aim with the cursor and click or hold the left mouse button in Endless. |

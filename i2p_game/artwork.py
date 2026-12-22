@@ -99,5 +99,19 @@ SPRITE_SOURCE_BOXES = {
     "milk_egg": (279, 264, 923, 1076),
 }
 
+# Full upgraded sprites share the base sprite's display size and ground anchor.
+for base, bounds in {
+    "traffic_light": (471, 79, 744, 1132),
+    "wall": (27, 58, 1658, 908),
+    "lake": (104, 68, 1514, 914),
+    "dog": (300, 599, 710, 1413),
+    "egg_launcher": (22, 24, 1293, 1188),
+    "vending_machine": (85, 70, 940, 1505),
+}.items():
+    name = f"{base}_lv4"
+    ARTWORK_FILES[name] = NEW_IMAGE_DIR / f"{name}.png"
+    SPRITE_SIZES[name] = SPRITE_SIZES[base]
+    SPRITE_SOURCE_BOXES[name] = bounds
+
 # Tint only the hostile egg, leaving launcher and orbiting eggs unchanged.
 MILK_EGG_TINT = (255, 65, 115)

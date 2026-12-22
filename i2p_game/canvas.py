@@ -893,10 +893,10 @@ class PygameCanvas:
             self.pg.draw.circle(self.screen, outline, center, int(radius * self.scale),
                                 max(1, round(width * self.scale)))
 
-    def signal_wave(self, x, y, reach, progress):
+    def signal_wave(self, x, y, reach, progress, *, shockwave=False):
         clip = self.screen.get_clip()
         viewport = tuple(round(n / self.scale) for n in clip)
-        frame = signal_frame(x, y, reach, progress, viewport)
+        frame = signal_frame(x, y, reach, progress, viewport, shockwave=shockwave)
         if frame is None:
             return
         layer, position = frame
@@ -1516,8 +1516,8 @@ class TkCanvas:
         self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius, fill=color or '',
                                 outline=outline or '', width=width)
 
-    def signal_wave(self, x, y, reach, progress):
-        frame = signal_frame(x, y, reach, progress, (0, 0, WIDTH, HEIGHT))
+    def signal_wave(self, x, y, reach, progress, *, shockwave=False):
+        frame = signal_frame(x, y, reach, progress, (0, 0, WIDTH, HEIGHT), shockwave=shockwave)
         if frame is None:
             return
         layer, position = frame

@@ -1,4 +1,4 @@
-"""Translucent traffic-light pulse, drawn at the game's logical pixel size."""
+"""Translucent traffic-light and bark pulses at the game's logical pixel size."""
 
 from functools import lru_cache
 from math import ceil, cos, sin, tau
@@ -7,6 +7,7 @@ from math import ceil, cos, sin, tau
 DURATION = 0.90
 CHARGE = 0.15
 TRAVEL = 0.50
+BARK_TRAVEL_FRACTION = 0.55
 # Paint broad, faint strokes first, then a fine lemon crest along the outside.
 # Each layer gives the width, inset from the wave front and RGBA colour.
 BANDS = (
@@ -82,22 +83,56 @@ def _ripple(pg, layer, centre, radius, age, strength, echo=False):
             pg.draw.rect(layer, light, (px - 2, py + 1, 7, 1))
 
 
-def signal_frame(x, y, reach, progress, viewport):
+def _bark_wave(pg, layer, centre, radius, progress):
+    # A sharp circular front with a soft inward falloff and a fainter echo.
+    fade = max(0, (progress - BARK_TRAVEL_FRACTION) / (1 - BARK_TRAVEL_FRACTION))
+    strength = (1 - fade) ** 1.5
+    r = round(radius)
+    thickness = min(1, r / 38)
+    for width, alpha in ((22, 14), (17, 28), (13, 46), (9, 72), (6, 109), (4, 161), (2, 236)):
+        pg.draw.circle(layer, (255, 255, 255, round(alpha * strength)), centre,
+                       r, max(1, round(width * thickness)))
+    echo = r - round(26 * thickness)
+    if echo > 12:
+        pg.draw.circle(layer, (255, 255, 255, round(94 * strength)), centre, echo, 2)
+
+    # Short radial streaks drift past the crest without distorting the circle.
+    cx, cy = centre
+    for i, (_, ux, uy) in enumerate(_directions(20)):
+        d = r + 2 + i * 7 % 9 + 13 * fade
+        length = (3 + i * 5 % 8) * strength
+        pg.draw.line(layer, (255, 255, 255, round(195 * strength)),
+                     (cx + ux * d, cy + uy * d),
+                     (cx + ux * (d + length), cy + uy * (d + length)),
+                     1 + i % 2)
+
+
+def signal_frame(x, y, reach, progress, viewport, *, shockwave=False):
     """Return a clipped alpha surface and its top-left corner in logical coordinates."""
     import pygame as pg
 
-    age = progress * DURATION
-    if age <= 0 or age >= DURATION or reach <= 0:
+    if progress < 0 or progress >= 1 or reach <= 0:
         return None
-    travel = min(1, max(0, (age - CHARGE) / TRAVEL))
-    radius = 18 + (reach - 18) * (1 - (1 - travel) ** 1.3)
-    extent = ceil(max(60, radius + 52))
+    if shockwave:
+        travel = min(1, progress / BARK_TRAVEL_FRACTION)
+        radius = 14 + (reach - 14) * (1 - (1 - travel) ** 1.5)
+        extent = ceil(radius + 28)
+    else:
+        age = progress * DURATION
+        if age == 0:
+            return None
+        travel = min(1, max(0, (age - CHARGE) / TRAVEL))
+        radius = 18 + (reach - 18) * (1 - (1 - travel) ** 1.3)
+        extent = ceil(max(60, radius + 52))
     bounds = pg.Rect(round(x) - extent, round(y) - extent, extent * 2 + 1, extent * 2 + 1)
     bounds = bounds.clip(viewport)
     if not bounds.width or not bounds.height:
         return None
     layer = pg.Surface(bounds.size, pg.SRCALPHA)
     cx, cy = round(x) - bounds.left, round(y) - bounds.top
+    if shockwave:
+        _bark_wave(pg, layer, (cx, cy), radius, progress)
+        return layer, bounds.topleft
     if age < CHARGE * 2:
         charge = age / CHARGE
         flash = 1 - abs(charge - 1)
