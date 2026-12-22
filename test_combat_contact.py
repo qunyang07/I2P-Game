@@ -1,8 +1,9 @@
 """Regression cases for combat at contact distance."""
 import unittest
 
+from i2p_game.config import DEFENSES
 from i2p_game.game import Game
-from i2p_game.models import Enemy
+from i2p_game.models import Enemy, Tower
 
 
 class CombatContactTests(unittest.TestCase):
@@ -18,3 +19,15 @@ class CombatContactTests(unittest.TestCase):
         for _ in range(180):
             game.move_enemies(1 / 60)
         self.assertLess(game.player_hp, hp)
+
+    def test_lethal_bark_does_not_move_drop_origin(self):
+        game = self.game
+        game.attack_wait = 1
+        dog = next(i for i, defense in enumerate(DEFENSES) if defense.mode == 'dog')
+        game.towers[0] = Tower(dog)
+        x, y = game.pads[0]
+        enemy = Enemy(0, x + 10, y, 1, 64)
+        game.enemies = [enemy]
+        game.attack(0.01)
+        self.assertLessEqual(enemy.hp, 0)
+        self.assertEqual((enemy.x, enemy.y), (x + 10, y))

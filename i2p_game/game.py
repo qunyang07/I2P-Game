@@ -1387,7 +1387,7 @@ class Game:
                 for enemy in targets:
                     impact = (enemy.x, enemy.y)
                     self.damage_enemy(enemy, damage, pad)
-                    if enemy.is_milk_egg or enemy.control_count >= MAX_CONTROLS_PER_ENEMY:
+                    if enemy.hp <= 0 or enemy.is_milk_egg or enemy.control_count >= MAX_CONTROLS_PER_ENEMY:
                         self.add_attack_effect('bark_hit', impact, impact, duration=0.27)
                         continue
                     enemy_knockback = (knockback * 0.5
