@@ -5,11 +5,13 @@ from random import Random
 
 from .artwork import SPRITE_SIZES
 from .config import ENEMY_KINDS, FIELD, FIELD2_START_WAVE, MAX_BASE_HP, SHARK_BOSS_KIND
-from .game import BOSS_SHIFT_TIME, LEVEL_EFFECT_TIME
+from .game import BOSS_BURST_TIME, BOSS_DEATH_TIME, BOSS_SHIFT_TIME, LEVEL_EFFECT_TIME
 from .defender_walk import CYCLE_DISTANCE
 
 
 INTRO_TIME = 1.85
+BOSS_TOPPLE_TIME = 0.9  # The staggering boss starts to fall over.
+BOSS_PAN_TIME = 0.35
 PAN_TIME = 0.56
 LOSS_SPEED = 0.5
 LOSS_SCENE = PAN_TIME + 1.2 / LOSS_SPEED
@@ -170,6 +172,10 @@ class SceneEffects:
     def shake(self, draw, game):
         if game.phase == 'loss' and game.base_hp == 0:
             t, power = self.motion_time, 6
+        elif game.boss_deaths:
+            t, power = game.boss_deaths[0].age, 3
+            if t >= BOSS_BURST_TIME:
+                t, power = t - BOSS_BURST_TIME, 7
         elif game.phase == 'combat' and game.shifting:
             t, power = game.shift_age, 4
             if t >= 0.61:
@@ -275,6 +281,97 @@ class SceneEffects:
                         draw.rect(px-size, py-size, 2*size, size, bright)
                     draw.rect(px-1, py-size, 2, 3, '#fffde2')
 
+    def draw_boss_deaths(self, ui, foot):
+        for death in ui.game.boss_deaths:
+            boss = death.enemy
+            shark = boss.kind == SHARK_BOSS_KIND
+            art = ENEMY_KINDS[boss.kind].artwork
+            width, height = SPRITE_SIZES[art]
+            if death.age < BOSS_BURST_TIME:
+                self.draw_dying_boss(ui.canvas, boss, art, width, height, foot, death.age)
+                self.draw_death_pops(ui, boss, width, height, foot, death.age, shark)
+            else:
+                self.draw_boss_burst(ui, boss, height, foot, death.age - BOSS_BURST_TIME, shark)
+
+    @staticmethod
+    def draw_dying_boss(draw, boss, art, width, height, foot, age):
+        ground = boss.y + foot
+        if age < BOSS_TOPPLE_TIME:
+            # Stagger in place, flashing faster as the last hit sinks in.
+            tremble = round((2 + 3 * age / BOSS_TOPPLE_TIME) * sin(age * 55))
+            flash = 200 if (age * (4 + 5 * age)) % 1 < 0.4 else 0
+            if boss.kind == SHARK_BOSS_KIND:
+                draw.sprite(art, boss.x + tremble, ground, facing_right=boss.facing_right, flash=flash)
+            else:
+                draw.boss_sprite(boss.x + tremble, ground, 0, boss.facing_right, flash=flash)
+            return
+        # Accelerate into the fall while keeping the rotated art on the ground.
+        u = (age - BOSS_TOPPLE_TIME) / (BOSS_BURST_TIME - BOSS_TOPPLE_TIME)
+        fall = min(1, u / 0.62) ** 2
+        side = -1 if boss.facing_right else 1
+        # The long shark rolls onto its back. The upright log drops flat.
+        angle = (165 if boss.kind == SHARK_BOSS_KIND else 86) * fall
+        turn = angle * pi / 180
+        reach = height * abs(cos(turn)) + width * abs(sin(turn))
+        bounce = 7 * sin(pi * (u - 0.62) / 0.2) if 0.62 < u < 0.82 else 0
+        draw.effect_image(art, boss.x + side * 16 * fall, ground - reach / 2 - bounce,
+                          width, height, angle=side * angle, flip_x=boss.facing_right)
+
+    @staticmethod
+    def draw_death_pops(ui, boss, width, height, foot, age, shark):
+        """Small blasts across the body, closer together as the burst approaches."""
+        colors = ('#146096', '#43c3f0', '#e3ffff') if shark else ('#853426', '#ff8b2e', '#fff3a6')
+        for i in range(11):
+            t = (age - 0.12 - 1.45 * (i / 11) ** 0.75) / 0.3
+            if not 0 <= t < 1:
+                continue
+            x = round(boss.x + width * 0.38 * sin(i * 2.4))
+            y = round(boss.y + foot - height * (0.18 + 0.3 * (i * 0.618 % 1)) - 12 * t)
+            size = (13 + i % 3 * 4) * min(1, t * 5) * (1 - t * t)
+            for j, color in enumerate(colors):
+                r = round(size * (1 - j * 0.32))
+                if r > 1:
+                    ui.pixel_box((x - r, y - r, 2 * r, 2 * r), color, max(1, r // 3))
+
+    @staticmethod
+    def draw_boss_burst(ui, boss, height, foot, age, shark):
+        draw = ui.canvas
+        t = age / (BOSS_DEATH_TIME - BOSS_BURST_TIME)
+        x, y = round(boss.x), round(boss.y + foot - height * 0.25)
+        dark, bright = ('#146096', '#87faff') if shark else ('#953c25', '#ffbe49')
+        if t < 0.45:
+            u = t / 0.45
+            draw.circle(x, y, 20 + 115 * (1 - (1 - u) ** 3), None, outline=bright,
+                        width=max(1, round(7 * (1 - u))))
+        # Layered fireballs or splashes, cooling into drifting smoke or mist.
+        for i in range(10):
+            u = (t - i * 0.018) / 0.72
+            if not 0 <= u < 1:
+                continue
+            px = x + round(cos(i * 2.4) * 15 * i ** 0.5)
+            py = y + round(sin(i * 2.4) * 22 - 46 * u)
+            r = (25 + i % 3 * 7) * min(1, u * 9) * (1 - u * u)
+            if u < 0.38:
+                shades = (dark, bright, '#fffde2')
+            else:
+                shades = ('#4d7f9d', '#9fd2e6') if shark else ('#493c48', '#87706a')
+            for j, color in enumerate(shades):
+                s = round(r * (1 - j * 0.3))
+                if s > 1:
+                    ui.pixel_box((px - s, py - s, 2 * s, 2 * s), color, max(1, s // 3))
+        for i in range(34):
+            u = t * (1 + i % 4 * 0.14)
+            if u >= 1:
+                continue
+            angle = i * tau / 34
+            reach = (62 + i % 5 * 17) * (1 - (1 - u) ** 2)
+            px = round(x + cos(angle) * reach)
+            py = round(y + sin(angle) * reach * 0.55 + height * 0.25 * u - 190 * u * (1 - u))
+            size = round((5 + i % 4) * (1 - u * u))
+            if size:
+                draw.rect(px, py, size, size, bright if i % 3 else '#fffde2',
+                          outline=dark if size > 4 else None)
+
     def draw_entry(self, draw):
         if self.entry_point is None or self.intro_age >= 0.62:
             return
@@ -325,6 +422,13 @@ class SceneEffects:
             ease = self.focus_progress
             x += (game.base[0] - x) * ease
             y += (game.base[1] - y) * ease
+        elif game.boss_deaths:
+            # Look at the dying boss, then return to the defender before play resumes.
+            boss, age = game.boss_deaths[0].enemy, game.boss_deaths[0].age
+            t = max(0, min(1, age / BOSS_PAN_TIME, (BOSS_DEATH_TIME - age) / BOSS_PAN_TIME))
+            ease = t * t * (3 - 2 * t)
+            x += (boss.x - x) * ease
+            y += (boss.y - y) * ease
         return x, y
 
     def focus_loss(self, draw, game, camera):

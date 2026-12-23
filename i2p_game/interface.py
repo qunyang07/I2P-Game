@@ -5,7 +5,7 @@ from re import split
 from textwrap import wrap
 from time import monotonic
 
-from . import endless, relic_fx, relic_view, wave_events
+from . import elite_fx, endless, late_waves, relic_fx, relic_view, wave_events
 from .boss_fx import club_strength, draw_club_trail, draw_crack_wave, draw_orbit_egg
 from .boss_walk import frame_at
 from .defender_walk import frame_at as defender_frame_at
@@ -1605,6 +1605,8 @@ class Interface:
 
     def draw_entities(self, camera=None):
         draw, game = self.canvas, self.game
+        if 'echo' in game.relics.owned:
+            self.draw_defender_body(*game.relics.clone_position(game), ghost=True)
         if game.relics.owned:
             relic_fx.draw_aura(draw, game)
         for effect in game.attack_effects:
@@ -1671,11 +1673,14 @@ class Interface:
             if camera is not None and not camera.contains(x, y, margin=166):
                 continue
             if enemy.dash_left > 0 and enemy.stunned <= 0:
-                self.combat_fx.dash((x, y), game.base, enemy.dash_left)
+                target = (game.player_x, game.player_y) if kind.targets_player else game.base
+                self.combat_fx.dash((x, y), target, enemy.dash_left)
             if enemy.stunned:
                 draw.circle(x, y, radius + 7, '#4e613c', outline=GOLD, width=2)
             elif enemy.slowed:
                 draw.circle(x, y, radius + 4, '#427085', outline=BLUE)
+            if enemy.elite:
+                elite_fx.draw_ground(draw, enemy, game.elapsed)
             outline = '#ff424b' if enemy.is_milk_egg else kind.color
             draw.circle(x, y, radius, '#63323c', outline=outline, width=2)
             pose_x, pose_y = posed_position(x, y, enemy.attack_pose)
@@ -1737,7 +1742,15 @@ class Interface:
                     artwork = f'giant_{artwork}'
                     sprite_foot = pose_y + ENEMY_FOOT_OFFSET * endless.GIANT_SIZE
                 lift = enemy_hop(enemy)
-                sprite_top = draw.sprite(artwork, pose_x + kick_x, sprite_foot + kick_y - lift, flash=flash)
+                sprite_x, sprite_y = pose_x + kick_x, sprite_foot + kick_y - lift
+                if enemy.elite:
+                    target = (game.player_x, game.player_y) if kind.targets_player else game.base
+                    elite_fx.draw_back(draw, enemy, artwork, sprite_x, sprite_y, game.elapsed, target)
+                    sprite_top = draw.elite_sprite(artwork, sprite_x, sprite_y,
+                                                   late_waves.ELITE_COLORS[enemy.elite], flash=flash)
+                    elite_fx.draw_front(draw, enemy, artwork, sprite_x, sprite_y, game.elapsed)
+                else:
+                    sprite_top = draw.sprite(artwork, sprite_x, sprite_y, flash=flash)
                 sprite_top += lift
             sprite_top -= kick_y  # Keep health bars and status lamps steady.
             if enemy.knockback_effect > 0:
@@ -1767,7 +1780,10 @@ class Interface:
                          enemy.hp / enemy.max_hp, '#ffa137', border=1)
             elif not kind.boss:
                 self.bar(pose_x - 17, sprite_top - 6, 34, 4,
-                         enemy.hp / enemy.max_hp, RED, border=1)
+                         enemy.hp / enemy.max_hp,
+                         late_waves.ELITE_COLORS.get(enemy.elite, RED), border=1)
+                if enemy.elite:
+                    elite_fx.draw_badge(draw, enemy.elite, pose_x - 24, sprite_top - 4)
             elif camera is not None:
                 phase = game.boss_phase_for(enemy)
                 self.bar(pose_x - 23, sprite_top - 8, 46, 5,
@@ -1786,6 +1802,7 @@ class Interface:
             self.bar(frog.x - 10, top - 5, 20, 4, frog.hp / frog.max_hp, GREEN, border=1)
         for projectile in game.projectiles:
             self.combat_fx.projectile(projectile)
+        self.scene.draw_boss_deaths(self, BOSS_FOOT_OFFSET)
         self.scene.draw_steps(draw)
         fallen = game.phase in ('loss', 'score_entry') and game.base_hp > 0 and game.player_hp == 0
         if fallen:
@@ -1805,6 +1822,18 @@ class Interface:
         if not isinstance(draw, WorldCanvas) or draw.text_camera is None:
             self.draw_damage_numbers(camera)
 
+    def draw_defender_body(self, x, y, *, ghost=False):
+        """Draw the defender's current pose. The phantom mirrors it as a ghost."""
+        game = self.game
+        x, y = posed_position(x, y, game.player_attack_pose)
+        melee = game.melee_flash > 0 and game.phase in ('combat', 'pause', 'upgrade')
+        frame = defender_frame_at(game.player_walk_distance) if game.player_walking and not melee else None
+        # Align the center of the planted feet, not the extended palm.
+        offset = (4 if game.player_facing_right else -4) if melee else 0
+        top = self.canvas.defender_sprite(x + offset, y + 7, frame, game.player_facing_right,
+                                          melee=melee, ghost=ghost)
+        return y - 77 if melee else top
+
     def draw_defender(self):
         draw, game = self.canvas, self.game
         x, y = game.player_x, game.player_y
@@ -1817,14 +1846,7 @@ class Interface:
             if egg_y < y:
                 self.draw_player_egg(egg_x, egg_y)
         if self.defender_visible():
-            melee = game.melee_flash > 0 and game.phase in ('combat', 'pause', 'upgrade')
-            frame = defender_frame_at(game.player_walk_distance) if game.player_walking and not melee else None
-            # Align the center of the planted feet, not the extended palm.
-            offset = (4 if game.player_facing_right else -4) if melee else 0
-            top = draw.defender_sprite(pose_x + offset, pose_y + 7, frame,
-                                       game.player_facing_right, melee=melee)
-            if not melee:
-                sprite_top = top
+            sprite_top = self.draw_defender_body(x, y)
         for egg_x, egg_y in eggs:
             if egg_y >= y:
                 self.draw_player_egg(egg_x, egg_y)
@@ -1926,7 +1948,27 @@ class Interface:
                 self.draw_phase_notice()
             else:
                 self.scene.draw_intro(self)
+            if game.charge_active:
+                self.draw_charge_warning()
         self.cover_outside_field()
+
+    def draw_charge_warning(self):
+        """Blink at the entrance, or at the nearest screen edge when it is out of view."""
+        x, y = self.game.side_entrance(self.game.charge_side)
+        if self.battle_camera is not None:
+            x, y = self.battle_camera.to_screen(x, y)
+        left, top, width, height = FIELD
+        x = max(left + 46, min(left + width - 46, x))
+        y = max(top + 46, min(top + height - 46, y))
+        map_x, map_y, map_width, map_height = minimap_bounds(FIELD)
+        clear_x, clear_y = map_x + map_width + 38, map_y + map_height + 38
+        if x < clear_x and y < clear_y:
+            # Slide along the threatened edge so the minimap never hides the sign.
+            if self.game.charge_side % 2:
+                y = clear_y
+            else:
+                x = clear_x
+        late_waves.draw_charge_sign(self.canvas, round(x), round(y), self.game.elapsed)
 
     def draw_phase_notice(self):
         game = self.game
@@ -2412,8 +2454,8 @@ class Interface:
             for line_index, line in enumerate(wrap(self.word(*description), width=32)):
                 self.text(x + 88, y + 49 + line_index * 17, line, 13, TEXT)
         if defense.mode == 'vending':
-            stats = (f'耐久 {defense.durability}　{defense.interval:g} 秒生產・每波 1 次',
-                     f'{defense.durability} HP · {defense.interval:g}s · 1 batch/wave')
+            stats = (f'耐久 {self.game.build_hp(defense)}　{defense.interval:g} 秒生產・每波 1 次',
+                     f'{self.game.build_hp(defense)} HP · {defense.interval:g}s · 1 batch/wave')
         elif defense.durability:
             stats = (f'耐久 {defense.durability}', f'Durability {defense.durability}')
         else:

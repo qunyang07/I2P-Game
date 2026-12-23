@@ -43,7 +43,7 @@ class ResourceFeedbackTests(unittest.TestCase):
         game.remove_defeated()
         self.assertCountEqual([fx.style for fx in game.attack_effects],
                               ['giant_split', 'shell_break', 'defeat'])
-        self.assertEqual(len(game.drops), 1)
+        self.assertEqual([drop.energy for drop in game.drops], [False, True, True])
         self.assertFalse(game.pickup_pulses)
 
     def test_multiple_pickups_share_one_pulse_per_type_and_expire_independently(self):

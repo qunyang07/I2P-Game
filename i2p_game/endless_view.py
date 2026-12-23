@@ -143,11 +143,15 @@ class WorldCanvas:
     def sprite(self, name, x, foot_y, **style):
         return self.canvas.sprite(name, *self.screen_point(x, foot_y), **style) - self.screen_origin_y
 
+    def elite_sprite(self, name, x, foot_y, color, **style):
+        return self.canvas.elite_sprite(name, *self.screen_point(x, foot_y), color, **style) - self.screen_origin_y
+
     def ghost_sprite(self, name, x, foot_y, zoom):
         self.canvas.ghost_sprite(name, *self.screen_point(x, foot_y), zoom)
 
-    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False):
-        if self.text_camera is not None:
+    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False, ghost=False):
+        # Only the real defender is lifted above the slot numbers.
+        if self.text_camera is not None and not ghost:
             art, (px, py), top = self.canvas.defender_sprite_frame(
                 *self.screen_point(x, foot_y), frame, facing_right, melee=melee
             )
@@ -157,7 +161,7 @@ class WorldCanvas:
             self.pending_overlays.append((self.text_canvas.draw_zoomed_defender, args))
             return top - self.screen_origin_y
         return self.canvas.defender_sprite(
-            *self.screen_point(x, foot_y), frame, facing_right, melee=melee
+            *self.screen_point(x, foot_y), frame, facing_right, melee=melee, ghost=ghost
         ) - self.screen_origin_y
 
     def boss_sprite(self, x, foot_y, *args, **pose):

@@ -16,7 +16,6 @@ def draw_aura(draw, game):
             draw.rect(px-1, py-1, 3, 3, '#ffe899')
     if 'echo' in game.relics.owned:
         cx, cy = game.relics.clone_position(game)
-        draw.ghost_sprite('defender', cx, cy + 7, 1)
         for i in range(6):
             t = (game.elapsed*1.7 + i/6) % 1
             draw.rect(cx + 16*sin(i*4+t), cy-65*t, 3, 3, '#d0acff')

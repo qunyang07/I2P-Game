@@ -71,7 +71,7 @@ class NaimouseTests(unittest.TestCase):
                     mouse.hp = 0
                     game.enemies.append(mouse)
                     game.remove_defeated()
-                    self.assertEqual([drop.energy for drop in game.drops], [False, True])
+                    self.assertEqual([drop.energy for drop in game.drops], [False, True, True])
 
     def test_only_walking_counts_and_melee_stops_laying(self):
         game = self.round_with_mouse()

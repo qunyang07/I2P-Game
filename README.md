@@ -34,9 +34,21 @@ Endless waves grow larger and tougher. A Boss appears every fifth wave. Starting
 
 From Endless wave 11, one random regular enemy becomes a giant. The number increases by one every five waves, capped at 10% of regular spawns. Giants have orange health bars, 2.5× normal HP and 70% movement speed. Defeating one releases two regular enemies of the same type. Both must be defeated to clear the wave.
 
+From wave 15, the last 20% of each wave's regular enemies charge in together from one side. A warning sign blinks at that side for 3 seconds before they enter and stays until the last one is in. If the entrance is off screen, the sign sits at the nearest screen edge.
+
+Elites also appear from wave 15. They make up 12% of regular enemies at first, rising by 0.5 points per wave to 25%. They have 1.5× HP and drop double loot. The badge beside an elite's health bar and the color of its outline show its trait.
+
+| Elite | Trait |
+| --- | --- |
+| Swift (疾速, yellow) | Sprints at double speed for 0.8 seconds every 2.8 seconds. |
+| Shield (護盾, blue) | Blocks its first five hits completely. Hits that land within 0.15 seconds use one charge. |
+| Frenzy (狂暴, pink) | At half HP or below, moves 50% faster and deals 40% more damage. |
+
+After wave 10, regular enemies gain 5% HP every wave and Bosses gain 5.5%. All enemy damage rises by 1.5% per wave. These gains compound. Regular enemy speed rises by 8% of its wave 10 value once every ten waves, up to +40% from wave 51. Boss speed does not follow these steps.
+
 ## Boss relics
 
-Hard grants a relic after the first boss on wave 5. Endless grants one choice per defeated boss, even when multiple bosses fall together. Normal has no relics. Finish all three health bars to earn a choice. Combat pauses while you choose, and any pending level-ups follow the relics.
+Hard grants a relic after the first boss on wave 5. Endless grants one choice per defeated boss, even when multiple bosses fall together. Normal has no relics. Finish all three health bars to earn a choice. The fight freezes for a 2.8-second death scene, and the relic menu opens when it ends. Combat pauses while you choose, and any pending level-ups follow the relics.
 
 Each draft offers one power from the defeated boss and two shared powers while available. Acquired relics last for this run and never repeat, including spent one-use powers. Shared powers replace exhausted boss options. If fewer than three eligible choices remain, free stat boosts fill the empty slots without consuming XP. Hover over the icons in the combat panel to see effects and cooldowns.
 
@@ -55,7 +67,7 @@ Wave 1 is always clear. Preparation shows the next event, and the start button k
 
 | Event | Effect |
 | --- | --- |
-| Night (夜晚事件) | Night map and lightning. Enemies move 18% faster, gain 25% HP and drop more loot. Bosses drop 16 parts and 8 energy instead of 12 and 6. |
+| Night (夜晚事件) | Night map and lightning. Enemies move 18% faster, gain 25% HP and drop more loot. Bosses drop 16 parts and 32 energy instead of 12 and 24. |
 | Downpour (暴雨) | The defender moves 15% slower and enemies move 20% slower. |
 | Dense fog (濃霧) | Regular enemies are visible on the field and minimap only within 220 units of the defender or 145 of the auditorium. Bosses stay visible and towers still target normally. |
 | Bear rush (熊群暴走) | 5–12 extra small bears rush in from the announced direction before normal spawns. |
@@ -107,12 +119,13 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 - Each enemy can be stunned by traffic lights or knocked back by Steak **three times in total** across all towers. The limit carries over between phases of the same Boss. Steak still deals damage after the limit is reached.
 - The defender's starting ranged interval is **0.49 seconds**. Melee attacks hit enemies within a circle around the defender, and the defender and Boss have directional walk animations.
 - A Boss returns from another entry point after its first two health bars are depleted. Tung Tung Tung Sahur uses orbiting eggs in stage two and swings its club to send fissures across the ground in stage three. Tralalero Tralala marks a lane before charging in stage two. In stage three, it marks up to three spots near the defender where geysers erupt in sequence.
+- Defeated enemies drop 2 energy for every part. Regular enemies and Standard Bosses drop 1 part and 2 energy, doubled in Hard. Endless Bosses drop 12 parts and 24 energy. Hatched Naimouse clones drop nothing.
 - Parts and energy fly toward the defender when nearby. Uncollected drops flash after 16 seconds on the ground and disappear after 20 seconds. Dismantling a defense refunds half of its build and upgrade costs, rounded down for each resource.
 - In every mode, repairing the auditorium restores up to 38 HP. Each repair costs 4 parts on Wave 1 and 1 more part per wave. The price stays the same throughout a wave, including Boss preparation.
 - Building and repairing cost only parts. Unlocking a locked pad still uses both resources. Defense upgrades cost 2 parts and 5 energy for Lv.2, then 3 parts and 8 energy for Lv.3. Each further level in Endless adds 1 part and 3 energy to the previous price.
 - Rerolling costs 2 energy at player levels 1–2, 3 at levels 3–4, and 1 more every two levels thereafter. Choosing a card is free.
 - Each level-up offers three random choices. Standard upgrades cover damage, health, movement speed, melee reach, ranged fire rate, and loot pickup range. Endless also offers multishot, larger bolts, shorter melee cooldown, and orbiting eggs that damage enemies and intercept hostile projectiles.
-- **Vending machine (販賣機)** costs 20 parts and has 30 HP. It draws enemies within 110 units to attack it in all modes. It dispenses 1 part and 1 energy after 8 seconds of combat, once per wave at Lv.1. Each upgrade adds one batch per wave and one drop per batch, alternating parts and energy. Batches are 8 seconds apart. Boss preparation and phase changes share the same wave limit. Upgrading does not increase or restore HP. From Endless Lv.4 each batch includes a snack that heals the defender for up to 8 HP. Snacks stay on the ground at full health until collected or expired.
+- **Vending machine (販賣機)** costs 20 parts and has 30 HP. It draws enemies within 110 units to attack it in all modes. It dispenses 1 part and 1 energy after 8 seconds of combat, once per wave at Lv.1. Each upgrade adds one batch per wave and one drop per batch, alternating parts and energy. Batches are 8 seconds apart. Boss preparation and phase changes share the same wave limit. Upgrading does not increase or restore HP. In Endless, its maximum HP grows 2% per wave after wave 10, and a damaged machine keeps the same share of its HP. From Endless Lv.4 each batch includes a snack that heals the defender for up to 8 HP. Snacks stay on the ground at full health until collected or expired.
 - Standard defenses reach Lv.3. Endless defenses have no level cap. At Lv.4, the egg launcher gains multishot, construction walls draw in nearby enemies, Steak collects nearby drops, and Cheng Kung Lake summons short-lived NaiFrogs that seek enemies and deal splash damage. The built-in upgrade panel shows each effect and its cost.
 
 ## Project layout
@@ -122,6 +135,7 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 - `i2p_game/interface.py` handles menus, the tutorial, the HUD, and battlefield drawing.
 - `i2p_game/endless.py`, `endless_upgrades.py`, `endless_terrain.py`, and `endless_view.py` handle Endless waves, upgrades, terrain, the camera, and the minimap.
 - The `boss_*.py`, `defender_walk.py`, and `combat_fx.py` modules contain the special attacks, sprite animation, and combat effects.
+- `i2p_game/late_waves.py` holds the closing charge and elite traits. `elite_fx.py` draws the elite auras and badges.
 - `i2p_game/scene_fx.py` controls footsteps, lightning, Boss entrances, and defeat sequences. `signal_wave.py` draws traffic-light waves and `resource_icons.py` draws the pixel icons for parts and energy.
 - `i2p_game/artwork.py` maps game images and the title background to `assets/images(new)/`. Both renderers use the same image set, including `Naifrog_fight.png`, `wall-pixel.png`, and `cheng-kung-lake-blue.png`.
 - `assets/audio/naifrog_laughing.mp3` supplies the melee sound. The bundled fonts are in `assets/fonts/`.

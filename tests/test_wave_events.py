@@ -55,7 +55,7 @@ class WaveEventTests(unittest.TestCase):
         self.assertTrue(all(not ENEMY_KINDS[g.wave_queue[i]].boss for i in g.giant_slots))
         enemy = g.new_regular_enemy(0, 0, 0)
         self.assertEqual(enemy.hp, round(ENEMY_KINDS[0].hp * endless.enemy_hp_scale(g.wave) * 1.2))
-        self.assertEqual(g.scaled_enemy_damage(100), round(100 * endless.enemy_damage_scale(g.wave) * 1.15))
+        self.assertEqual(g.scaled_enemy_damage(100, enemy), round(100 * endless.enemy_damage_scale(g.wave) * 1.15))
 
     def test_fog(self):
         self.start('fog')

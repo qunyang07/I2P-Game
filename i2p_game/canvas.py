@@ -6,7 +6,7 @@ from copy import copy
 from functools import lru_cache
 from io import BytesIO
 from itertools import groupby
-from math import isqrt
+from math import cos, isqrt, pi, sin
 import re
 from struct import pack
 from unicodedata import east_asian_width
@@ -155,6 +155,25 @@ def _hit_sprite(pygame, art, flash):
     result.fill((255 - flash,) * 3, special_flags=pygame.BLEND_RGB_MULT)
     result.fill((flash,) * 3, special_flags=pygame.BLEND_RGB_ADD)
     return result
+
+
+@lru_cache(maxsize=48)
+def _elite_sprite(pygame, art, color, scale):
+    """Tint a sprite toward its trait and wrap it in a dark and a bright pixel outline."""
+    rgb = tuple(pygame.Color(color))[:3]
+    body = art.copy()
+    body.fill((205,) * 3, special_flags=pygame.BLEND_RGB_MULT)
+    body.fill(tuple(round(channel * 0.2) for channel in rgb), special_flags=pygame.BLEND_RGB_ADD)
+    mask = pygame.mask.from_surface(art, 120)
+    inner, outer = max(1, round(1.6 * scale)), max(2, round(2.8 * scale))
+    result = pygame.Surface([length + outer * 2 for length in art.get_size()], pygame.SRCALPHA)
+    for reach, shade in ((outer, (28, 14, 34)), (inner, rgb)):
+        stamp = mask.to_surface(setcolor=(*shade, 255), unsetcolor=(0, 0, 0, 0))
+        for i in range(16):
+            angle = i * pi / 8
+            result.blit(stamp, (outer + round(reach * cos(angle)), outer + round(reach * sin(angle))))
+    result.blit(body, (outer, outer))
+    return result, outer
 
 
 @lru_cache(maxsize=48)
@@ -692,6 +711,13 @@ class PygameCanvas:
         self._blit_actor(art, position, slot_owner, flash=flash)
         return foot_y - self.art_content_heights[name]
 
+    def elite_sprite(self, name, x, foot_y, color, *, flash=0):
+        art, outer = _elite_sprite(self.pg, self.art[name], color, self.scale)
+        width, height = art.get_size()
+        position = int(x * self.scale - width / 2), int(foot_y * self.scale) - height + outer
+        self._blit_actor(art, position, flash=flash)
+        return foot_y - self.art_content_heights[name]
+
     def ghost_sprite(self, name, x, foot_y, zoom):
         source = self.art if zoom == 1 or self.zoom_renderer is None else self.zoom_renderer.art
         size = tuple(max(1, round(length * self.scale * zoom)) for length in SPRITE_SIZES[name])
@@ -745,9 +771,12 @@ class PygameCanvas:
         position = int(x * self.scale - width / 2), int(foot_y * self.scale - height)
         return art, position, foot_y - self.art_content_heights[name]
 
-    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False):
+    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False, ghost=False):
         art, position, top = self.defender_sprite_frame(x, foot_y, frame, facing_right, melee=melee)
-        self._blit_actor(art, position)
+        if ghost:
+            self.screen.blit(_ghost_sprite(self.pg, art, art.get_size()), position)
+        else:
+            self._blit_actor(art, position)
         return top
 
     def draw_zoomed_defender(self, art, x, y, zoom):
@@ -1380,18 +1409,31 @@ class TkCanvas:
         self._draw_actor(art, x - art.width() / 2, top, flash)
         return top
 
-    def ghost_sprite(self, name, x, foot_y, zoom):
-        if name not in self.ghost_art:
-            art = self.art[name].copy()
+    def elite_sprite(self, name, x, foot_y, color, *, flash=0):
+        return self.sprite(name, x, foot_y, flash=flash)
+
+    def _ghost_photo(self, key, source):
+        if key not in self.ghost_art:
+            art = source.copy()
             for py in range(art.height()):
                 for px in range(py % 2, art.width(), 2):
                     art.transparency_set(px, py, True)
-            self.ghost_art[name] = art
-        ghost = self.ghost_art[name]
+            self.ghost_art[key] = art
+        return self.ghost_art[key]
+
+    def ghost_sprite(self, name, x, foot_y, zoom):
+        ghost = self._ghost_photo(name, self.art[name])
         self.canvas.create_image(x - ghost.width() / 2, foot_y - ghost.height(),
                                  image=ghost, anchor='nw')
 
-    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False):
+    def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False, ghost=False):
+        if melee and ghost:
+            art = self.art['defender_melee']
+            if not facing_right:
+                art = art.subsample(-1, 1)
+            art = self._ghost_photo(('melee', facing_right), art)
+            self.canvas.create_image(x - art.width() / 2, foot_y - art.height(), image=art, anchor='nw')
+            return foot_y - art.height()
         if melee:
             return self.sprite('defender_melee', x, foot_y, facing_right=not facing_right)
         source = self.art['defender']
@@ -1412,7 +1454,10 @@ class TkCanvas:
                 art = art.subsample(-1, 1)
             self.defender_walk_art[key] = art
         top = foot_y - height - (defender_walk.bob(frame) if frame is not None else 0)
-        self.canvas.create_image(x - width / 2, top, image=self.defender_walk_art[key], anchor='nw')
+        art = self.defender_walk_art[key]
+        if ghost:
+            art = self._ghost_photo(key, art)
+        self.canvas.create_image(x - width / 2, top, image=art, anchor='nw')
         return top
 
     def _boss_content_bounds(self, source):

@@ -4,7 +4,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from i2p_game.config import BOSS_KIND, BOSS_WAVE, DEFENSES, MAX_BASE_HP, SHARK_BOSS_KIND
-from i2p_game.game import Game
+from i2p_game.game import BOSS_BURST_TIME, BOSS_DEATH_TIME, Game
 from i2p_game.interface import Interface
 from i2p_game.models import Enemy, Projectile, Tower
 from i2p_game.relics import RELICS
@@ -41,6 +41,8 @@ class RelicTests(TestCase):
                     if stage < 2:
                         self.assertEqual(g.phase, 'combat')
                         self.assertFalse(g.relics.pending)
+                self.assertEqual(g.phase, 'combat')
+                g.update(BOSS_DEATH_TIME, 0, 0)
                 if difficulty == 'hard' and encounter == 1:
                     self.assertEqual(g.phase, 'relic')
                     self.assertEqual(g.relics.pending, [BOSS_KIND])
@@ -68,6 +70,8 @@ class RelicTests(TestCase):
             if phase < 2:
                 self.assertFalse(r.pending)
         self.assertEqual(r.pending, [BOSS_KIND, SHARK_BOSS_KIND])
+        self.assertEqual((g.phase, g.endless_cleared), ('combat', 0))
+        g.update(BOSS_DEATH_TIME, 0, 0)
         self.assertEqual(g.phase, 'relic')
         self.assertEqual(g.endless_cleared, 1)
         xp_cards = g.upgrade_choices
@@ -95,6 +99,7 @@ class RelicTests(TestCase):
         g.enemies[0].hp = 0
         self.enemy()
         ui.tick(0.01)
+        g.update(BOSS_DEATH_TIME, 0, 0)
         self.assertEqual(g.phase, 'relic')
         ui.select_relic(0)
         self.assertFalse(self.r.owned)
@@ -103,6 +108,58 @@ class RelicTests(TestCase):
         self.assertEqual(len(self.r.owned), 1)
         self.assertEqual(g.phase, 'combat')
         self.assertEqual(len(g.enemies), 1)
+
+    def test_death_scene_freezes_the_fight_then_drops_loot_and_offers_relic(self):
+        g = self.g
+        foe = self.enemy(200)
+        g.spawn_endless_boss()
+        g.endless_boss_states[id(g.enemies[1])].phase = 2
+        g.enemies[1].hp = 0
+        g.update(0.01, 0, 0)
+        self.assertEqual(g.enemies, [foe])
+        frozen = foe.x, foe.y, g.player_x, g.player_y, g.elapsed
+        g.melee_wait = g.attack_wait = 0
+        g.update(BOSS_BURST_TIME - 0.05, 1, 0, time_scale=2)
+        self.assertFalse(g.manual_attack())
+        self.assertFalse(g.fire_player((foe.x, foe.y)))
+        self.assertEqual((g.phase, g.drops), ('combat', []))
+        g.update(0.1, 1, 0)
+        self.assertEqual((len(g.drops), sum(drop.energy for drop in g.drops)), (36, 24))
+        self.assertEqual(g.phase, 'combat')
+        g.update(BOSS_DEATH_TIME, 1, 0)
+        self.assertEqual((g.phase, len(g.drops)), ('relic', 36))
+        self.assertEqual(frozen, (foe.x, foe.y, g.player_x, g.player_y, g.elapsed))
+
+    def test_normal_victory_waits_for_the_death_scene(self):
+        g = self.g
+        g.reset()
+        g.wave = BOSS_WAVE
+        g.spawned = len(g.waves[g.wave])
+        g.spawn_boss()
+        g.boss_phase = 2
+        g.enemies[0].hp = 0
+        g.update(0.01, 0, 0)
+        self.assertEqual(g.phase, 'combat')
+        g.update(BOSS_DEATH_TIME, 0, 0)
+        self.assertEqual(g.phase, 'win')
+
+    def test_phantom_mirrors_the_defender_pose_and_facing(self):
+        ui = Interface(Mock(), leaderboard=Mock())
+        ui.game = g = self.g
+        self.r.owned = ['echo']
+        body = ui.canvas.defender_sprite
+        for right, walking, melee in ((False, True, 0), (True, True, 0), (True, False, 0.1)):
+            body.reset_mock()
+            g.player_facing_right, g.player_walking, g.melee_flash = right, walking, melee
+            g.player_walk_distance = 20
+            ui.draw_defender_body(g.player_x, g.player_y)
+            ui.draw_defender_body(*self.r.clone_position(g), ghost=True)
+            real, phantom = body.call_args_list
+            self.assertEqual(real.args[2:], phantom.args[2:])
+            self.assertEqual(real.kwargs['melee'], phantom.kwargs['melee'])
+            self.assertEqual((real.kwargs['ghost'], phantom.kwargs['ghost']), (False, True))
+            self.assertEqual(phantom.args[2] is not None, walking)
+            self.assertEqual(phantom.args[3], right)
 
     def test_exhaustion_only_fills_missing_slots_without_xp_cost(self):
         g, r = self.g, self.r
@@ -127,6 +184,7 @@ class RelicTests(TestCase):
         g.enemies[0].hp = 0
         g.xp = 40
         g.update(0.01, 0, 0)
+        g.update(BOSS_DEATH_TIME, 0, 0)
         self.assertEqual(g.phase, 'relic')
         self.assertTrue(g.relics.choose(g, 1))
         self.assertTrue(g.choose_upgrade(0))

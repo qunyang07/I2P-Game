@@ -136,7 +136,7 @@ class Relics:
         offset = -42 if game.player_facing_right else 42
         if not left + 20 <= game.player_x + offset <= left + width - 20:
             offset = -offset
-        return (game.player_x + offset, max(top + 15, game.player_y - 9 + 3 * sin(game.elapsed * 5)))
+        return (game.player_x + offset, max(top + 15, game.player_y - 9))
 
     def on_melee(self, game, origin, damage, hits):
         if hits and 'drain' in self.owned:
@@ -179,7 +179,7 @@ class Relics:
 
     def start_dash(self, game, dx, dy):
         length = distance(0, 0, dx, dy)
-        if ('dash' not in self.owned or game.phase != 'combat' or game.shifting
+        if ('dash' not in self.owned or game.phase != 'combat' or game.cutscene
                 or not length or self.dash_wait):
             return False
         self.dash_left = DASH_TIME

@@ -45,6 +45,9 @@ class Enemy:
     control_count: int = 0
     hit_pose: AttackPose | None = field(default=None, compare=False)
     mark_left: float = 0.0
+    elite: str | None = None
+    shield_hits: int = 0
+    shield_wait: float = 0.0
 
     @property
     def is_milk_egg(self):
@@ -148,6 +151,14 @@ class AttackEffect:
     @property
     def progress(self):
         return self.age / self.duration
+
+
+@dataclass
+class BossDeath:
+    """A boss that has lost its last health bar and is playing its final scene."""
+    enemy: Enemy
+    loot: tuple  # Energy flags, scattered when the body bursts.
+    age: float = 0.0
 
 
 @dataclass
