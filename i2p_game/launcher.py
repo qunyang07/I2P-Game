@@ -1,6 +1,7 @@
 """Application entry points for Pygame and Tkinter."""
 
 from .artwork import ASSET_DIR
+from .audio import load_sounds
 from .config import (
     BG, HEIGHT, MAX_WINDOW_SCALE, MIN_WINDOW_SCALE, WIDTH,
 )
@@ -143,7 +144,8 @@ def run_pygame(pygame, *, chinese=True):
         pygame.display.set_caption('大禮堂防衛戰' if chinese else 'Auditorium Defense')
         canvas = PygameCanvas(pygame, screen)
         canvas.chinese = chinese
-        interface = Interface(canvas, melee_sound=load_melee_sound(pygame))
+        interface = Interface(canvas, melee_sound=load_melee_sound(pygame),
+                              sounds=load_sounds(pygame))
         pygame_arrow_keys = {
             pygame.K_LEFT: 'left', pygame.K_UP: 'up',
             pygame.K_RIGHT: 'right', pygame.K_DOWN: 'down',
@@ -278,7 +280,8 @@ def run_tkinter(*, chinese=True):
     widget.pack()
     canvas = TkCanvas(widget, font.families(root))
     canvas.chinese = chinese
-    interface = Interface(canvas, melee_sound=load_melee_sound(pygame))
+    interface = Interface(canvas, melee_sound=load_melee_sound(pygame),
+                              sounds=load_sounds(pygame))
 
     def key_press(event):
         if interface.score_input_bounds is not None and event.char.isprintable():

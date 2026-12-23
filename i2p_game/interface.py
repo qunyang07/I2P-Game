@@ -84,8 +84,12 @@ COURTYARD_STONES = tuple(
 
 
 class Interface:
-    def __init__(self, canvas, *, leaderboard=None, melee_sound=None):
+    def __init__(self, canvas, *, leaderboard=None, melee_sound=None, sounds=None):
         self.melee_sound = melee_sound
+        self.sound_bank = sounds
+        self.muted = False
+        self.window_focused = True
+        self.menu_state = None
         self.slot_numbers = []
         self.canvas = canvas
         self.combat_fx = CombatEffects(canvas)
@@ -521,12 +525,57 @@ class Interface:
             self.melee_sound.fadeout(45)
 
     def perform_melee(self):
-        if self.game.manual_attack() and self.melee_sound is not None:
+        if self.game.manual_attack() and self.melee_sound is not None and not self.muted:
             self.stop_melee_sound()
             self.melee_sound.play()
 
-    def reset_session_controls(self):
+    def stop_sounds(self):
         self.stop_melee_sound()
+        self.game.sounds.clear()
+        if self.sound_bank is not None:
+            self.sound_bank.stop()
+
+    def toggle_mute(self):
+        self.muted = not self.muted
+        if self.muted:
+            self.stop_sounds()
+        if self.game.phase != 'pause':
+            self.game.message(*(('音效已關閉', 'Sound off') if self.muted else ('音效已開啟', 'Sound on')))
+
+    @property
+    def in_main_menu(self):
+        phase = self.game.phase
+        return (phase in ('title', 'help')
+                or phase == 'leaderboard' and self.leaderboard_return_phase == 'title'
+                or phase == 'encyclopedia' and self.encyclopedia_return_phase == 'title')
+
+    def add_menu_sounds(self):
+        """Compare the menu with the last frame, so keys and mouse sound alike."""
+        page = (self.game.phase, self.choosing_difficulty, self.exit_confirmation, self.canvas.chinese)
+        focus = (self.focused_button_index, self.encyclopedia_category,
+                 self.encyclopedia_focus_area, self.encyclopedia_focus_profile)
+        previous, self.menu_state = self.menu_state, (self.in_main_menu, page, focus)
+        if previous is None or not previous[0]:
+            return
+        if page != previous[1]:
+            self.game.sounds.add('menu_click')
+            # A new page places its own focus on the next frame, which is not a key press.
+            self.menu_state = self.in_main_menu, page, None
+        elif previous[2] is not None and focus != previous[2]:
+            self.game.sounds.add('menu_move')
+
+    def play_sounds(self, dt):
+        """Play the cues raised by the game since the last frame."""
+        self.add_menu_sounds()
+        if self.sound_bank is not None:
+            held = (self.game.phase in ('pause', 'encyclopedia') and not self.in_main_menu
+                    or self.developer_open)
+            self.sound_bank.update(dt, self.game.sounds, paused=held, muted=self.muted,
+                                   focused=self.window_focused)
+        self.game.sounds.clear()
+
+    def reset_session_controls(self):
+        self.stop_sounds()
         self.shown_relic_choices = None
         self.dash_requested = False
         self.scene = SceneEffects()
@@ -674,7 +723,7 @@ class Interface:
         self.game.advance_wave()
 
     def title(self):
-        self.stop_melee_sound()
+        self.stop_sounds()
         self.keys.clear()
         self.back_to_mode_selection()
         self.game.phase = 'title'
@@ -878,6 +927,7 @@ class Interface:
             self.focus_paused = False
 
     def focus_lost(self):
+        self.window_focused = False
         self.stop_melee_sound()
         self.release_pointer()
         if self.demolition_request is not None:
@@ -897,6 +947,7 @@ class Interface:
         self.focus_paused = False
 
     def focus_gained(self):
+        self.window_focused = True
         if self.focus_paused:
             self.resume()
 
@@ -912,6 +963,9 @@ class Interface:
         self.keys.add(key)
         if editing_name:
             self.handle_score_key(key)
+            return
+        if key == 'm':
+            self.toggle_mute()
             return
         if key == 'f3' and not self.confirmation_open and self.game.phase in ('combat', 'prepare', 'upgrade'):
             self.set_developer_open(not self.developer_open)
@@ -1348,6 +1402,7 @@ class Interface:
 
     def tick(self, dt, movement_keys=None):
         self.score_ime_committed = False
+        self.play_sounds(dt)
         if dt > 0:
             self.fps_sample_time += dt
             self.fps_sample_frames += 1
@@ -2542,7 +2597,7 @@ class Interface:
         ))
         section(104, 480, ('遊戲控制', 'Game controls'), GREEN, (
             ('切換倍速', 'Change speed', '[Q]  1× / 1.5× / 2×', '[Q]  1× / 1.5× / 2×'),
-            ('暫停或繼續', 'Pause or resume', '[Esc]', '[Esc]'),
+            ('暫停・開關音效', 'Pause · Sound', '[Esc] 暫停或繼續，[M] 音效', '[Esc] pause, [M] sound'),
             ('重新開始', 'Restart', '在暫停或結算畫面按 [R]', '[R] on pause or results screen'),
             ('開啟操作說明', 'Open controls', '在主選單按 [H]', '[H] on the main menu'),
         ))
@@ -3451,8 +3506,10 @@ class Interface:
             self.button(586, 380, 140, 44, ('圖鑑', 'Encyclopedia'),
                         self.open_encyclopedia, GREEN)
             self.button(739, 380, 140, 44, ('主畫面', 'Main screen'), self.title)
-            self.label(576, 454, 'Esc 繼續  ·  Tab 選擇  ·  Enter 確認',
-                       'Esc Resume  ·  Tab Select  ·  Enter Confirm', 13, MUTED, 'center')
+            sound_zh, sound_en = ('關', 'Off') if self.muted else ('開', 'On')
+            self.label(576, 454, f'Esc 繼續  ·  Tab 選擇  ·  Enter 確認  ·  M 音效：{sound_zh}',
+                       f'Esc Resume  ·  Tab Select  ·  Enter Confirm  ·  M Sound: {sound_en}',
+                       13, MUTED, 'center')
         elif game.phase == 'win':
             self.draw_result(True)
         elif game.phase == 'loss':

@@ -96,6 +96,7 @@ class Game:
         self.boss_spawned = False
         self.boss_shifts = []
         self.boss_deaths = []
+        self.sounds = set()  # Cues raised since the interface last played them.
         self.shift_age = 0.0
         self.level_fx_left = 0.0
         self.boss_encounters = 0
@@ -413,6 +414,7 @@ class Game:
                 wait=defense.interval if defense.mode == 'vending' else 0,
                 wait_total=defense.interval if defense.mode == 'vending' else 0,
             )
+            self.sounds.add('build')
             self.message(f'已建造{defense.name[0]}', f'{defense.name[1]} built')
 
     def unlock_pad(self, index):
@@ -447,6 +449,7 @@ class Game:
             tower.attack_pose = AttackPose(lift=9, duration=0.38)
             self.add_attack_effect('upgrade', self.pads[self.selected_pad],
                                    radius=34, duration=0.78)
+            self.sounds.add('upgrade')
             self.message('設施效果已提升', 'Defense upgraded')
 
     def demolition_refund(self, pad_index):
@@ -512,6 +515,7 @@ class Game:
         self.level_fx_left = LEVEL_EFFECT_TIME
         self.next_xp = 100 + (self.level - 1) * 60
         self.apply_upgrade(upgrade)
+        self.sounds.add('upgrade')
         if self.xp >= self.next_xp:
             self.offer_upgrades()
         else:
@@ -568,6 +572,7 @@ class Game:
     def damage_enemy(self, enemy, damage, origin, *, melee=False, tower=False):
         if enemy.hp <= 0 or damage <= 0:
             return
+        self.sounds.add('hit')
         if enemy.shield_hits or enemy.shield_wait:
             if not enemy.shield_wait:
                 enemy.shield_hits -= 1
@@ -577,6 +582,7 @@ class Game:
                     self.add_attack_effect('sweep_hit', origin, point, duration=0.22)
                 else:
                     self.add_attack_effect('shell_break', point, duration=0.32)
+                    self.sounds.add('shield_break')
             return
         if tower:
             if enemy.mark_left > 0:
@@ -701,6 +707,7 @@ class Game:
                     self.show_damage_number(self.player_x, self.player_y - 42, heal, '#85ffac')
                     continue
                 self.pickup_pulses[drop.energy] = 1.0
+                self.sounds.add('pickup')
                 if drop.energy:
                     self.energy += 1
                 else:
@@ -792,6 +799,7 @@ class Game:
         self.enemies.append(Enemy(kind_index, x, y, hp, hp, facing_right=self.base[0] > x))
         self.boss_spawned = True
         self.boss_encounters += 1
+        self.sounds.add('boss_enter')
         for tower in self.towers:
             if tower:
                 tower.locked = False
@@ -818,6 +826,7 @@ class Game:
         state = BossCombatState(entrance_index=entrance)
         self.enemies.append(self.new_endless_boss(state, kind_index))
         self.boss_encounters += 1
+        self.sounds.add('boss_enter')
         name_zh, name_en = ENEMY_KINDS[kind_index].name
         self.message(f'{name_zh} 從外圍進場！', f'{name_en} has entered from the edge!')
 
@@ -1428,6 +1437,7 @@ class Game:
         length = hypot(dx, dy)
         if self.mode == 'endless' and length < 0.001:
             return False
+        self.sounds.add('shoot')
         if self.melee_flash <= 0:
             self.player_attack_pose = self.pose_toward(origin, aim, -5, 3, 0.17)
         self.add_attack_effect('defender_cast', origin, aim, duration=0.17)
@@ -1499,6 +1509,7 @@ class Game:
                 damage = tower_damage(defense.damage, level, endless_mode)
                 knockback = steak_knockback(level, endless_mode)
                 tower.attack_pose = AttackPose(lift=7, duration=0.25)
+                self.sounds.add('bark')
                 for enemy in targets:
                     impact = (enemy.x, enemy.y)
                     self.damage_enemy(enemy, damage, pad, tower=True)
@@ -1838,6 +1849,7 @@ class Game:
                 survivors.append(enemy)
                 continue
             self.kills += 1
+            self.sounds.add('boss_death' if ENEMY_KINDS[enemy.kind].boss else 'defeat')
             if not enemy.giant:  # Giants and eggs already have their own break effects.
                 self.attack_effects.append(AttackEffect(
                     'defeat', (enemy.x, enemy.y - enemy.radius),
@@ -1905,6 +1917,7 @@ class Game:
             return False
         if self.player_hp == 0 or self.base_hp == 0:
             self.phase = 'loss'
+            self.sounds.add('loss')
             self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (
                 '守衛的生命已歸零', 'The defender fell')
             return True
@@ -2008,6 +2021,7 @@ class Game:
                 interval = self.spawn_intervals[self.wave]
             if ready and charging and not self.charge_warned:
                 self.charge_warned = True
+                self.sounds.add('charge')
                 self.spawn_wait = late_waves.CHARGE_WARNING_TIME
             elif ready:
                 self.spawn_enemy()
@@ -2068,6 +2082,7 @@ class Game:
             if (self.wave == len(self.waves) - 1 and self.boss_spawned
                     and (self.difficulty != 'hard' or self.boss_encounters >= 2)):
                 self.phase = 'win'
+                self.sounds.add('win')
             elif self.wave < len(self.waves) - 1:
                 self.phase = 'prepare'
                 self.message('可以拾取資源，再決定如何備戰', 'Collect resources, then prepare for the next wave')

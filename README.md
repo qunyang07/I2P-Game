@@ -105,7 +105,7 @@ Scores are stored locally in your home directory under `.i2p_game/leaderboard.sq
 
 ## Visual and audio cues
 
-- A successful melee input switches NaiFrog to a fighting stance and plays a laugh. Pressing the attack key during cooldown does not replay the sound. The game can run without an audio device.
+- A successful melee input switches NaiFrog to a fighting stance and plays a laugh. Pressing the attack key during cooldown does not replay the sound. Sound effects cover menu buttons, shots, hits, defeats, pickups, building, upgrades, broken shields, the charge alarm, Steak barks, Boss entrances and deaths, victory, and defeat. A 60-second orchestral track loops throughout the game, plays more quietly while paused, and fades out when the window loses focus. Press **M** to turn all sound off or on. The game can run without an audio device.
 - The traffic light sends out a yellow-green wave. Enemy hits kick up dust at the wall or auditorium, and a destroyed wall produces a larger cloud. A red flash around the battlefield warns of auditorium damage.
 - A name banner and brief camera shake announce each new Boss. Watch for flying debris when Tung Tung Tung Sahur arrives and water spray when Tralalero Tralala arrives.
 
@@ -138,7 +138,7 @@ During combat, preparation, or an upgrade choice, press **F3** to slide the deve
 - `i2p_game/late_waves.py` holds the closing charge and elite traits. `elite_fx.py` draws the elite auras and badges.
 - `i2p_game/scene_fx.py` controls footsteps, lightning, Boss entrances, and defeat sequences. `signal_wave.py` draws traffic-light waves and `resource_icons.py` draws the pixel icons for parts and energy.
 - `i2p_game/artwork.py` maps game images and the title background to `assets/images(new)/`. Both renderers use the same image set, including `Naifrog_fight.png`, `wall-pixel.png`, and `cheng-kung-lake-blue.png`.
-- `assets/audio/naifrog_laughing.mp3` supplies the melee sound. The bundled fonts are in `assets/fonts/`.
+- `assets/audio/naifrog_laughing.mp3` supplies the melee sound. `tools/make_sounds.py` synthesizes the effects in `assets/audio/sfx/` except `bark.wav`, a trimmed dog bark recording, and `i2p_game/audio.py` plays them with a volume and a minimum gap for each. `tools/make_music.py` composes and renders the looping track `assets/audio/bgm.wav`. The bundled fonts are in `assets/fonts/`.
 
 ## Tests
 

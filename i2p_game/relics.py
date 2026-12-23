@@ -118,6 +118,7 @@ class Relics:
             title = card.title
         game.message('獲得 ' + title[0], 'Acquired ' + title[1])
         self.pending.pop(0)
+        game.sounds.add('upgrade')
         self.choices = ()
         if self.pending:
             self.offer(game)
