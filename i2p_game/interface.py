@@ -1,5 +1,6 @@
 """Input handling and game screen drawing."""
 
+from contextlib import nullcontext
 from math import ceil, cos, exp, pi, sin
 from re import split
 from textwrap import wrap
@@ -8,6 +9,7 @@ from time import monotonic
 from . import elite_fx, endless, late_waves, relic_fx, relic_view, wave_events
 from .boss_fx import club_strength, draw_club_trail, draw_crack_wave, draw_orbit_egg
 from .boss_walk import frame_at
+from .canvas import PygameCanvas
 from .defender_walk import frame_at as defender_frame_at
 from .combat_fx import CombatEffects, GROUND_EFFECTS, hit_feedback, posed_position
 from .config import (
@@ -35,6 +37,28 @@ from .scene_fx import LOSS_END, LOSS_SCENE, SceneEffects, enemy_hop, night_field
 from .shark_attacks import SHARK_ATTACK_NAMES, SharkDash
 from .shark_fx import draw_shark_attack
 
+# Runs of solid pixels on an odd grid, mirrored about the aim point on both axes.
+CROSSHAIR_FLASH_TIME = 0.10
+SNIPER_RETICLE_RADIUS = 20
+SNIPER_RETICLE_EDGE = '#939393'
+SNIPER_RETICLE_EDGE_OFFSETS = ((-1, 0), (1, 0), (0, -1), (0, 1))
+SNIPER_RETICLE_ROWS = []
+for dy in range(-SNIPER_RETICLE_RADIUS, SNIPER_RETICLE_RADIUS + 1):
+    start = None
+    for dx in range(-SNIPER_RETICLE_RADIUS, SNIPER_RETICLE_RADIUS + 2):
+        squared = dx * dx + dy * dy
+        marked = (
+            12 ** 2 <= squared <= 15 ** 2
+            or (abs(dx) <= 1 and 8 <= abs(dy) <= SNIPER_RETICLE_RADIUS)
+            or (abs(dy) <= 1 and 8 <= abs(dx) <= SNIPER_RETICLE_RADIUS)
+            or squared <= 2
+        )
+        if marked and start is None:
+            start = dx
+        elif not marked and start is not None:
+            SNIPER_RETICLE_ROWS.append((dy, start, dx - start))
+            start = None
+
 FRAME_INK = '#09151c'
 FRAME_EDGE = '#587575'
 FRAME_INSET = '#233941'
@@ -46,9 +70,11 @@ BASE_DAMAGE_FLASH_DURATION = 0.72
 EVENT_ALERT_DURATION = 5.5
 EVENT_ALERT_FILL = '#241f3d'
 PAD_HIT_RADIUS = 30
-DEFENSE_ROWS = 4
-DEFENSE_STRIDE = 44
-DEFENSE_LIST = (865, 251, 255, DEFENSE_ROWS * DEFENSE_STRIDE)
+DEFENSE_STRIDE = 40
+DEFENSE_LIST = (865, 251, 255, 176)
+DEFENSE_LIST_FILL = '#0b1721'
+DEFENSE_ROW_FILL = '#14252f'
+DEFENSE_SCROLL_LIMIT = max(0, len(DEFENSES) * DEFENSE_STRIDE - DEFENSE_LIST[3])
 DEFENSE_SCROLLBAR = (DEFENSE_LIST[0] + DEFENSE_LIST[2] - 12, DEFENSE_LIST[1], 12, DEFENSE_LIST[3])
 REPAIR_TOP = DEFENSE_LIST[1] + DEFENSE_LIST[3] + 6
 UPGRADE_TOP = REPAIR_TOP + 50 + 6
@@ -125,11 +151,14 @@ class Interface:
         self.prepare_focus_area = None
         self.prepare_focused_pad = 0
         self.prepare_focused_defense_kind = 0
-        self.defense_scroll = 0
-        self.scroll_grab = self.scroll_press_y = None
+        self.defense_scroll = self.defense_scroll_target = 0.0
+        self.scroll_grab = None
+        self.defense_drag = None
+        self.defense_dragging = False
         self.prepare_defense_button_start = 2
         self.pointer = (-1, -1)
         self.fire_held = False
+        self.crosshair_flash = 0.0
         self.before_pause = 'combat'
         self.drawn_phase = None
         self.focus_paused = False
@@ -303,7 +332,7 @@ class Interface:
         return x
 
     def button_surface(self, bounds, accent=BLUE, primary=False,
-                       selected_outline=False, hover_fill=True):
+                       selected_outline=False, hover_fill=True, *, fill_color=FRAME_INSET):
         index = len(self.buttons)
         focused = index == self.focused_button_index
         if (self.game.phase == 'prepare' and self.prepare_focus_area == 'pad'
@@ -311,7 +340,7 @@ class Interface:
                 < self.prepare_defense_button_start + len(DEFENSES)):
             focused = False
         hover = inside(*self.pointer, bounds)
-        fill = accent if primary else FRAME_INSET
+        fill = accent if primary else fill_color
         if hover:
             fill = (
                 '#34505a' if hover_fill and not primary
@@ -584,6 +613,7 @@ class Interface:
         self.recorded_score_id = None
         self.keys.clear()
         self.fire_held = False
+        self.crosshair_flash = 0.0
         self.developer_open = False
         self.developer_placing_enemy = False
         self.developer_slide = 0.0
@@ -600,8 +630,10 @@ class Interface:
         self.demolition_request = None
         self.choosing_difficulty = False
         self.event_alert = None
-        self.defense_scroll = 0
-        self.scroll_grab = self.scroll_press_y = None
+        self.defense_scroll = self.defense_scroll_target = 0.0
+        self.scroll_grab = None
+        self.defense_drag = None
+        self.defense_dragging = False
         self.tutorial_shown_step = None
         self.tutorial_transition_left = 0.0
 
@@ -942,6 +974,7 @@ class Interface:
 
     def focus_lost(self):
         self.window_focused = False
+        self.crosshair_flash = 0.0
         self.stop_melee_sound()
         self.release_pointer()
         if self.demolition_request is not None:
@@ -1251,26 +1284,24 @@ class Interface:
 
     def reveal_defense(self, index):
         if 0 <= index < len(DEFENSES):
-            self.defense_scroll = min(index, max(self.defense_scroll, index - DEFENSE_ROWS + 1))
+            top = index * DEFENSE_STRIDE
+            bottom = top + DEFENSE_STRIDE
+            offset = min(top, max(self.defense_scroll_target, bottom - DEFENSE_LIST[3]))
+            self.defense_scroll_target = max(0, min(DEFENSE_SCROLL_LIMIT, offset))
 
-    def scroll_defenses(self, offset):
-        limit = max(0, len(DEFENSES) - DEFENSE_ROWS)
-        self.defense_scroll = max(0, min(limit, offset))
-        row = int((self.pointer[1] - DEFENSE_LIST[1]) // DEFENSE_STRIDE)
-        row = max(0, min(DEFENSE_ROWS - 1, row))
-        kind = min(len(DEFENSES) - 1, self.defense_scroll + row)
-        self.prepare_focus_area = 'controls'
-        self.prepare_focused_defense_kind = kind
-        self.focused_button_index = self.prepare_defense_button_start + kind
+    def scroll_defenses(self, offset, *, immediate=False):
+        self.defense_scroll_target = max(0, min(DEFENSE_SCROLL_LIMIT, offset))
+        if immediate:
+            self.defense_scroll = self.defense_scroll_target
+        self.clear_prepare_focus()
 
     def scroll_endless_zoom(self, steps):
-        if self.scroll_grab is not None:
+        if self.scroll_grab is not None or self.defense_drag is not None:
             return
         if (self.game.phase == 'prepare' and inside(*self.pointer, DEFENSE_LIST)
                 and not self.confirmation_open and not self.developer_open):
-            if self.tutorial_input_locked:
-                return
-            self.scroll_defenses(self.defense_scroll - int(steps))
+            if not self.tutorial_input_locked:
+                self.scroll_defenses(self.defense_scroll_target - steps * DEFENSE_STRIDE)
             return
         if (self.game.mode == 'endless' and self.game.phase in ('combat', 'prepare')
                 and not self.confirmation_open and not self.developer_open):
@@ -1290,39 +1321,44 @@ class Interface:
 
     def thumb_geometry(self):
         _, top, _, height = DEFENSE_SCROLLBAR
-        thumb = round(height * DEFENSE_ROWS / len(DEFENSES))
+        thumb = round(height * height / (len(DEFENSES) * DEFENSE_STRIDE))
         travel = height - thumb
-        if self.scroll_grab is not None:
-            offset = max(0, min(travel, self.pointer[1] - top - self.scroll_grab))
-        else:
-            offset = travel * self.defense_scroll / max(1, len(DEFENSES) - DEFENSE_ROWS)
+        offset = travel * self.defense_scroll / DEFENSE_SCROLL_LIMIT
         return top + offset, thumb, travel
 
     def move_pointer(self, x, y):
         if self.game.phase == 'relic' and self.pointer != (x, y):
             self.focused_button_index = None
         self.pointer = (x, y)
-        if self.scroll_grab is None:
+        if self.scroll_grab is None and self.defense_drag is None:
             return
         if self.game.phase != 'prepare' or self.confirmation_open or self.developer_open:
             self.release_pointer()
             return
-        if self.scroll_press_y is not None and abs(y - self.scroll_press_y) < 2:
-            return
-        self.scroll_press_y = None
-        thumb_y, _, travel = self.thumb_geometry()
-        fraction = (thumb_y - DEFENSE_SCROLLBAR[1]) / travel
-        self.scroll_defenses(round(fraction * (len(DEFENSES) - DEFENSE_ROWS)))
+        if self.scroll_grab is not None:
+            _, _, travel = self.thumb_geometry()
+            offset = (y - DEFENSE_SCROLLBAR[1] - self.scroll_grab) / travel
+            self.scroll_defenses(offset * DEFENSE_SCROLL_LIMIT, immediate=True)
+        elif self.defense_drag is not None:
+            press_x, press_y, offset, _ = self.defense_drag
+            if self.defense_dragging or distance(x, y, press_x, press_y) >= 5:
+                self.defense_dragging = True
+                self.scroll_defenses(offset + press_y - y, immediate=True)
 
     def release_pointer(self, x=None, y=None):
-        if self.scroll_grab is not None and y is not None:
+        if (self.scroll_grab is not None or self.defense_drag is not None) and x is not None and y is not None:
             self.move_pointer(x, y)
-            if self.scroll_press_y is not None:
-                # A click without dragging keeps the existing jump-to-position action.
-                _, top, _, height = DEFENSE_SCROLLBAR
-                self.scroll_defenses(round((y-top) / height * (len(DEFENSES) - DEFENSE_ROWS)))
-        self.scroll_grab = self.scroll_press_y = None
-        self.fire_held = False
+        drag, moved = self.defense_drag, self.defense_dragging
+        self.scroll_grab = self.defense_drag = None
+        self.defense_dragging = self.fire_held = False
+        if (drag is not None and not moved and x is not None and y is not None
+                and self.game.phase == self.drawn_phase == 'prepare'
+                and not self.confirmation_open and not self.developer_open):
+            _, _, _, kind = drag
+            if kind is not None:
+                index = self.prepare_defense_button_start + kind
+                if index < len(self.buttons) and inside(x, y, self.buttons[index].bounds):
+                    self.click_button(index)
 
     def clear_prepare_focus(self):
         self.focused_button_index = None
@@ -1344,41 +1380,23 @@ class Interface:
         if self.developer_open:
             self.click_developer(x, y)
             return
-        if (self.game.phase == 'prepare' and not right and len(DEFENSES) > DEFENSE_ROWS
-                and inside(x, y, DEFENSE_SCROLLBAR)):
-            thumb_y, thumb, _ = self.thumb_geometry()
-            if thumb_y <= y < thumb_y + thumb:
-                self.scroll_grab = y - thumb_y
-                self.scroll_press_y = y
-            else:
-                self.scroll_grab = thumb / 2
-                self.scroll_press_y = None
+        if self.game.phase == 'prepare' and inside(x, y, DEFENSE_LIST):
+            if right:
+                return
+            self.defense_scroll_target = self.defense_scroll
+            if inside(x, y, DEFENSE_SCROLLBAR) and DEFENSE_SCROLL_LIMIT:
+                thumb_y, thumb, _ = self.thumb_geometry()
+                self.scroll_grab = y - thumb_y if thumb_y <= y < thumb_y + thumb else thumb / 2
                 self.move_pointer(x, y)
+            else:
+                kind = next((index for index in range(len(DEFENSES))
+                             if inside(x, y, self.defense_button_bounds(index))), None)
+                self.defense_drag = (x, y, self.defense_scroll, kind)
             return
         for button_index in range(len(self.buttons) - 1, -1, -1):
-            button = self.buttons[button_index]
-            if inside(x, y, button.bounds):
-                if right:
-                    return
-                self.focused_button_index = None
-                insufficient_build = False
-                if self.game.phase == 'prepare':
-                    self.game.selected_pad = self.prepare_focused_pad
-                    self.prepare_focus_area = 'buttons'
-                    self.prepare_selection_active = False
-                    defense_index = button_index - self.prepare_defense_button_start
-                    if 0 <= defense_index < len(DEFENSES):
-                        cost = DEFENSES[defense_index].cost
-                        pad = self.game.selected_pad
-                        insufficient_build = (
-                            self.game.unlocked_pads[pad]
-                            and self.game.towers[pad] is None
-                            and (self.game.parts < cost[0] or self.game.energy < cost[1])
-                        )
-                button.action()
-                if insufficient_build:
-                    self.focused_button_index = button_index
-                self.advance_tutorial()
+            if inside(x, y, self.buttons[button_index].bounds):
+                if not right:
+                    self.click_button(button_index)
                 return
         if not inside(x, y, FIELD):
             if self.game.phase == 'prepare':
@@ -1393,7 +1411,7 @@ class Interface:
         if self.game.phase == 'combat':
             if self.game.mode == 'endless' and not right:
                 self.fire_held = True
-                self.game.fire_player(world_point)
+                self.fire_at(world_point)
             else:
                 self.perform_melee()
             return
@@ -1417,6 +1435,28 @@ class Interface:
                     return
             self.clear_prepare_focus()
 
+    def click_button(self, button_index):
+        button = self.buttons[button_index]
+        self.focused_button_index = None
+        insufficient_build = False
+        if self.game.phase == 'prepare':
+            self.game.selected_pad = self.prepare_focused_pad
+            self.prepare_focus_area = 'buttons'
+            self.prepare_selection_active = False
+            defense_index = button_index - self.prepare_defense_button_start
+            if 0 <= defense_index < len(DEFENSES):
+                cost = DEFENSES[defense_index].cost
+                pad = self.game.selected_pad
+                insufficient_build = (
+                    self.game.unlocked_pads[pad]
+                    and self.game.towers[pad] is None
+                    and (self.game.parts < cost[0] or self.game.energy < cost[1])
+                )
+        button.action()
+        if insufficient_build:
+            self.focused_button_index = button_index
+        self.advance_tutorial()
+
     def tick(self, dt, movement_keys=None):
         self.score_ime_committed = False
         self.play_sounds(dt)
@@ -1428,6 +1468,9 @@ class Interface:
                 self.fps_sample_time = 0.0
                 self.fps_sample_frames = 0
         frame_dt = min(dt, 0.05)
+        if self.game.phase == 'prepare':
+            delta = self.defense_scroll_target - self.defense_scroll
+            self.defense_scroll += delta if abs(delta) < 0.25 else delta * (1 - exp(-18 * frame_dt))
         zoom_delta = self.endless_zoom_target - self.endless_zoom
         if abs(zoom_delta) < 0.001:
             self.endless_zoom = self.endless_zoom_target
@@ -1466,14 +1509,16 @@ class Interface:
             self.developer_open = False
             self.developer_placing_enemy = False
             self.developer_slide = 0.0
-        if self.game.phase != 'prepare':
-            self.scroll_grab = self.scroll_press_y = None
+        if self.game.phase != 'prepare' and (self.scroll_grab is not None or self.defense_drag is not None):
+            self.release_pointer()
+        self.crosshair_flash = max(0.0, self.crosshair_flash - frame_dt)
         if self.game.phase != 'combat':
             self.fire_held = False
+            self.crosshair_flash = 0.0
         elif self.fire_held:
             aim = self.endless_aim(*self.pointer)
             if aim is not None:
-                self.game.fire_player(aim)
+                self.fire_at(aim)
         if self.game.base_hp < base_hp:
             self.base_damage_flash = BASE_DAMAGE_FLASH_DURATION
         if tutorial_locked:
@@ -1941,18 +1986,27 @@ class Interface:
             for channel in channels
         )
 
+    def fire_at(self, aim):
+        if self.game.fire_player(aim):
+            self.crosshair_flash = CROSSHAIR_FLASH_TIME
+
+    @property
+    def crosshair_color(self):
+        firing = (self.fire_held or self.crosshair_flash > 0) and not self.game.cutscene
+        return '#e51c2c' if firing else '#101010'
+
     def draw_crosshair(self):
-        if self.endless_aim(*self.pointer) is None:
+        # Pygame draws its cursor at native screen resolution after scaling the field.
+        if isinstance(self.canvas, PygameCanvas) or self.endless_aim(*self.pointer) is None:
             return
         draw = self.canvas
         x, y = map(round, self.pointer)
-        color = '#fff4c2' if self.game.attack_wait == 0 else '#9ac1ba'
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            start = x + dx * 5, y + dy * 5
-            end = x + dx * 12, y + dy * 12
-            draw.line(start, end, '#172527', width=4)
-            draw.line(start, end, color, width=2)
-        draw.rect(x - 1, y - 1, 3, 3, color, outline='#172527')
+        color = self.crosshair_color
+        for ox, oy in SNIPER_RETICLE_EDGE_OFFSETS:
+            for dy, start, width in SNIPER_RETICLE_ROWS:
+                draw.rect(x + start + ox, y + dy + oy, width, 1, SNIPER_RETICLE_EDGE)
+        for dy, start, width in SNIPER_RETICLE_ROWS:
+            draw.rect(x + start, y + dy, width, 1, color)
 
     def defender_visible(self):
         if self.game.phase in ('loss', 'score_entry'):
@@ -2309,6 +2363,17 @@ class Interface:
                    'Tab focus; Enter select; Esc pause', 11, MUTED)
         self.label(868, 575, '掉落物閃爍時快去撿取', 'Pick up flashing drops soon', 13, GOLD)
 
+    def defense_row_bounds(self, index):
+        left, top, width, _ = DEFENSE_LIST
+        return left + 2, top + index * DEFENSE_STRIDE - round(self.defense_scroll), width - 16, DEFENSE_STRIDE - 4
+
+    def defense_button_bounds(self, index):
+        x, y, width, height = self.defense_row_bounds(index)
+        top = DEFENSE_LIST[1]
+        visible_top = max(y, top)
+        visible_bottom = min(y + height, top + DEFENSE_LIST[3])
+        return x, visible_top, width, max(0, visible_bottom - visible_top)
+
     def draw_preparation(self):
         game = self.game
         endless_mode = game.mode == 'endless'
@@ -2324,7 +2389,8 @@ class Interface:
         percent = min(100, round(100 * game.xp / game.next_xp))
         self.label(868, 199, f'等級 {game.level}　經驗 {percent}%',
                    f'Level {game.level}　XP {percent}%', 13, GREEN)
-        instructions = ('←→ 選建造點　↑↓ 選設施', '←→ select pad   ↑↓ select defense')
+        instructions = ('←→ 選建造點　↑↓ 選設施　拖曳或滾輪',
+                        '←→ pad   ↑↓ defense   drag / scroll')
         self.label(868, 216, *instructions, 11, MUTED)
         pad_index = self.prepare_focused_pad
         tower = game.towers[pad_index]
@@ -2345,35 +2411,35 @@ class Interface:
         if game.phase == 'prepare' and self.focused_button_index is not None:
             self.reveal_defense(self.focused_button_index - self.prepare_defense_button_start)
         left, top, width, height = DEFENSE_LIST
-        if len(DEFENSES) > DEFENSE_ROWS:
-            track = DEFENSE_SCROLLBAR[0] + 2
+        self.canvas.rect(left, top, width, height, DEFENSE_LIST_FILL)
+        if DEFENSE_SCROLL_LIMIT:
+            track = DEFENSE_SCROLLBAR[0] + 1
             thumb_y, thumb, _ = self.thumb_geometry()
             color = GOLD if self.scroll_grab is not None else BLUE
-            self.canvas.rect(track, top, 9, height, FRAME_INK)
-            self.canvas.rect(track, thumb_y, 9, thumb, color)
+            self.canvas.rect(track, top, 10, height, '#070f17')
+            self.canvas.rect(track, thumb_y, 10, thumb, color)
             self.canvas.rect(track, thumb_y, 2, thumb, '#b7e9ff')
             for dy in (-4, 0, 4):
-                self.canvas.rect(track + 2, thumb_y + thumb/2 + dy, 5, 2, FRAME_INK)
-        for index, defense in enumerate(DEFENSES):
-            row = index - self.defense_scroll
-            if not 0 <= row < DEFENSE_ROWS:
-                # Keep keyboard shortcuts and the action buttons at stable indices.
-                self.buttons.append(Button((0, 0, 0, 0), lambda kind=index: self.build_defense(kind)))
-                continue
-            y = top + row * DEFENSE_STRIDE
-            bounds = (left, y, width - 12, DEFENSE_STRIDE - 4)
-            center_y = y + bounds[3] / 2
-            self.button_surface(bounds, defense.color)
-            key_x = bounds[0] + 8
-            key_width = self.draw_button_keycap(key_x, y, bounds[3], str(index + 1))
-            self.label(key_x + key_width + 6, center_y, *defense.name, 15,
-                       english_size=13)
-            self.draw_resource_cost(1068, center_y, defense.cost[0], None)
-            self.buttons.append(Button(
-                bounds, lambda kind=index: self.build_defense(kind),
-            ))
-            if inside(*self.pointer, bounds):
-                hovered_defense = index
+                self.canvas.rect(track + 3, thumb_y + thumb / 2 + dy, 5, 2, FRAME_INK)
+        clipped_canvas = isinstance(self.canvas, PygameCanvas)
+        clip = self.canvas.world_clip(DEFENSE_LIST) if clipped_canvas else nullcontext()
+        with clip:
+            for index, defense in enumerate(DEFENSES):
+                bounds = self.defense_row_bounds(index)
+                hit_bounds = self.defense_button_bounds(index)
+                if hit_bounds[3]:
+                    self.button_surface(bounds if clipped_canvas else hit_bounds, defense.color,
+                                        fill_color=DEFENSE_ROW_FILL)
+                    if clipped_canvas or hit_bounds[3] == bounds[3]:
+                        x, y, _, row_height = bounds
+                        key_x = x + 8
+                        key_width = self.draw_button_keycap(key_x, y, row_height, str(index + 1))
+                        self.label(key_x + key_width + 6, y + row_height / 2, *defense.name,
+                                   15, english_size=13)
+                        self.draw_resource_cost(1068, y + row_height / 2, defense.cost[0], None)
+                self.buttons.append(Button(hit_bounds, lambda kind=index: self.build_defense(kind)))
+                if inside(*self.pointer, hit_bounds):
+                    hovered_defense = index
         if game.phase == 'prepare' and not self.confirmation_open:
             active_defense = hovered_defense
             if (active_defense is None and self.prepare_focus_area != 'pad'
@@ -2381,7 +2447,8 @@ class Interface:
                 focus = self.focused_button_index - self.prepare_defense_button_start
                 if 0 <= focus < len(DEFENSES):
                     active_defense = focus
-            if active_defense is not None and self.scroll_grab is None:
+            if (active_defense is not None and self.scroll_grab is None and self.defense_drag is None
+                    and self.defense_button_bounds(active_defense)[3]):
                 self.draw_defense_tooltip(active_defense)
         self.draw_priced_button((868, REPAIR_TOP, 246, 50), ('修理禮堂', 'Repair auditorium'),
                                 self.repair_auditorium, GREEN, 'R', (game.repair_cost, None),
@@ -2942,7 +3009,7 @@ class Interface:
             TUTORIAL_REPAIR: PREP_REPAIR,
             TUTORIAL_START: PREP_NEXT_WAVE,
         }.get(step)
-        if step == TUTORIAL_BUILD and self.defense_scroll > 1:
+        if step == TUTORIAL_BUILD and not self.defense_button_bounds(1)[3]:
             self.tutorial_marker(DEFENSE_LIST, from_left=True)
             return
         if button_offset is not None and game.phase == 'prepare':

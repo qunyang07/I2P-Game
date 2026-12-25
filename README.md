@@ -95,7 +95,7 @@ Scores are stored locally in your home directory under `.i2p_game/leaderboard.sq
 | Select a build site during preparation | Click a site, press Left or Right, or press P to cycle |
 | Unlock a site | Click a locked site during preparation to pay the displayed cost in parts and energy. |
 | Choose a level-up | Press 1–3 or click a card. Press R or click Reroll to replace all three choices once per level. |
-| Select or build a defense | Up or Down to select a defense, Enter to build with the site selected, or press 1–6 to build directly. Use the wheel, drag the scrollbar thumb or click the track to navigate the defense list, then click a defense to build. Scrolling over the Endless battlefield still zooms the map. |
+| Select or build a defense | Up or Down to select a defense, Enter to build with the site selected, or press 1–6 to build directly. Use the wheel or drag the list or scrollbar to scroll. Click and release a defense to build. Scrolling over the Endless battlefield still zooms the map. |
 | Repair the auditorium or upgrade a defense | R to repair, U to upgrade |
 | Dismantle the selected defense | Delete, then confirm |
 | Start the next wave | Backspace |

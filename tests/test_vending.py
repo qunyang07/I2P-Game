@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from i2p_game.config import DEFENSES, DROP_DESPAWN_AFTER, SNACK_HEAL
 from i2p_game.game import Game
-from i2p_game.interface import DEFENSE_SCROLLBAR, Interface
+from i2p_game.interface import DEFENSE_LIST, DEFENSE_SCROLL_LIMIT, DEFENSE_SCROLLBAR, Interface
 from i2p_game.models import Drop
 
 
@@ -158,7 +158,7 @@ class DefenseMenuTests(unittest.TestCase):
         ui = self.ui
         ui.drawn_phase = 'prepare'
         x, y, w, h = DEFENSE_SCROLLBAR
-        for dy, offset in ((h-1, 2), (h//2, 1), (1, 0)):
+        for dy, offset in ((h-1, DEFENSE_SCROLL_LIMIT), (1, 0)):
             ui.click(x+w//2, y+dy)
             ui.release_pointer(x+w//2, y+dy)
             ui.buttons.clear()
@@ -179,11 +179,12 @@ class DefenseMenuTests(unittest.TestCase):
         ui.move_pointer(x-100, y+90)
         self.assertEqual(ui.thumb_geometry()[0], y+10)
         ui.move_pointer(x-100, y+114)
-        self.assertEqual(ui.defense_scroll, 1)
+        _, _, thumb_travel = ui.thumb_geometry()
+        self.assertAlmostEqual(ui.defense_scroll, 34 / thumb_travel * DEFENSE_SCROLL_LIMIT)
         ui.release_pointer(x-100, y+500)
-        self.assertEqual(ui.defense_scroll, 2)
+        self.assertEqual(ui.defense_scroll, DEFENSE_SCROLL_LIMIT)
         ui.move_pointer(x, y)
-        self.assertEqual(ui.defense_scroll, 2)
+        self.assertEqual(ui.defense_scroll, DEFENSE_SCROLL_LIMIT)
         ui.click(x+2, y+140)
         ui.move_pointer(x+2, y-100)
         self.assertEqual(ui.defense_scroll, 0)
@@ -202,8 +203,15 @@ class DefenseMenuTests(unittest.TestCase):
         ui.pointer = (945, 420)
         ui.scroll_endless_zoom(-8)
         self.assertEqual(ui.endless_zoom_target, 0)
+        self.assertEqual(ui.defense_scroll, 0)
+        ui.tick(0.02)
+        self.assertGreater(ui.defense_scroll, 0)
+        self.assertLess(ui.defense_scroll, DEFENSE_SCROLL_LIMIT)
+        for _ in range(12):
+            ui.tick(0.05)
         ui.draw_preparation()
         ui.click(*ui.pointer)
+        ui.release_pointer(*ui.pointer)
         self.assertEqual(ui.game.towers[0].kind, VENDING)
         ui.pointer = (400, 280)
         ui.scroll_endless_zoom(-1)
@@ -215,7 +223,7 @@ class DefenseMenuTests(unittest.TestCase):
         ui.draw_preparation()
         ui.key_down('6')
         self.assertEqual(ui.game.towers[0].kind, VENDING)
-        self.assertGreater(ui.defense_scroll, 0)
+        self.assertEqual(ui.defense_scroll_target, DEFENSE_SCROLL_LIMIT)
         ui.move_pad_selection()
         ui.move_defense_selection(1)
         ui.move_defense_selection(-1)
@@ -223,3 +231,21 @@ class DefenseMenuTests(unittest.TestCase):
         ui.draw_preparation()
         ui.key_down('enter')
         self.assertEqual(ui.game.towers[1].kind, VENDING-1)
+
+    def test_drag_rows_without_building_and_clip_mouse_targets(self):
+        ui = self.ui
+        ui.drawn_phase = 'prepare'
+        ui.draw_preparation()
+        x, top, _, height = DEFENSE_LIST
+        ui.click(x + 50, top + 55)
+        ui.move_pointer(x + 50, top + 42)
+        self.assertEqual(ui.defense_scroll, 13)
+        ui.release_pointer(x + 50, top - 50)
+        self.assertEqual(ui.defense_scroll, DEFENSE_SCROLL_LIMIT)
+        self.assertFalse(any(ui.game.towers))
+        ui.buttons.clear()
+        ui.draw_preparation()
+        ui.click(x + 50, top + height - 10)
+        self.assertFalse(any(ui.game.towers))
+        ui.release_pointer(x + 50, top + height + 1)
+        self.assertFalse(any(ui.game.towers))

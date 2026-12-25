@@ -6,10 +6,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pygame
+
 from i2p_game.artwork import TITLE_BACKGROUND
 from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT
 from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME
 from i2p_game.interface import Interface
+from i2p_game.launcher import make_sniper_reticle
 from i2p_game.leaderboard import (
     LEADERBOARD_LIMIT, SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable,
 )
@@ -157,6 +160,53 @@ class TrainingGroundTests(unittest.TestCase):
 
 
 class MouseCombatTests(unittest.TestCase):
+    def test_sniper_reticle_pixels_are_symmetric_and_have_no_background(self):
+        for color in ('#101010', '#e51c2c'):
+            with self.subTest(color=color):
+                sprite = make_sniper_reticle(pygame, color)
+                # The window can display RGB pixels even when its alpha channel is zero.
+                background = pygame.Color(77, 174, 45, 0)
+                size = 43
+                self.assertEqual(sprite.get_size(), (size, size))
+                frame = pygame.Surface(sprite.get_size(), pygame.SRCALPHA)
+                frame.fill(background)
+                frame.blit(sprite, (0, 0))
+                self.assertEqual(frame.get_at((0, 0)), background)
+                self.assertEqual(frame.get_at((size // 2, size // 2)), pygame.Color(color))
+                edge = pygame.Color('#939393')
+                self.assertEqual(frame.get_at((0, size // 2)), edge)
+                for x in range(size):
+                    for y in range(size):
+                        pixel = frame.get_at((x, y))
+                        self.assertIn(pixel, (background, edge, pygame.Color(color)))
+                        self.assertEqual(pixel, frame.get_at((size - 1 - x, y)))
+                        self.assertEqual(pixel, frame.get_at((x, size - 1 - y)))
+                        self.assertEqual(pixel, frame.get_at((y, x)))
+
+    def test_sniper_reticle_color_tracks_mouse_fire(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_endless()
+        ui.game.advance_wave()
+        ui.drawn_phase = 'combat'
+        ui.move_pointer(550, 390)
+        ui.draw_crosshair()
+        self.assertEqual(ui.canvas.rect.call_args[0][-1], '#101010')
+        ui.click(550, 390)
+        self.assertTrue(ui.game.projectiles)
+        ui.draw_crosshair()
+        self.assertEqual(ui.canvas.rect.call_args[0][-1], '#e51c2c')
+        ui.release_pointer(550, 390)
+        ui.draw_crosshair()
+        self.assertEqual(ui.canvas.rect.call_args[0][-1], '#e51c2c')
+        for _ in range(3):
+            ui.tick(0.05)
+        ui.draw_crosshair()
+        self.assertEqual(ui.canvas.rect.call_args[0][-1], '#101010')
+        ui.canvas.rect.reset_mock()
+        ui.move_pointer(65, 150)
+        ui.draw_crosshair()
+        ui.canvas.rect.assert_not_called()
+
     def test_right_click_uses_the_same_melee_cooldown_in_all_modes(self):
         for mode, difficulty in (('standard', 'normal'), ('standard', 'hard'), ('endless', 'normal')):
             with self.subTest(mode=mode, difficulty=difficulty):

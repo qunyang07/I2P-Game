@@ -6,7 +6,10 @@ from .config import (
     BG, FIELD, HEIGHT, MAX_WINDOW_SCALE, MIN_WINDOW_SCALE, WIDTH,
 )
 from .geometry import inside
-from .interface import Interface
+from .interface import (
+    Interface, SNIPER_RETICLE_EDGE, SNIPER_RETICLE_EDGE_OFFSETS,
+    SNIPER_RETICLE_RADIUS, SNIPER_RETICLE_ROWS,
+)
 from .canvas import PygameCanvas, TkCanvas
 from math import ceil
 from time import perf_counter, sleep
@@ -176,6 +179,21 @@ def make_crystal_arrow(pygame):
     return pygame.transform.smoothscale(art, (24, 40))
 
 
+def make_sniper_reticle(pygame, color):
+    # Binary transparency skips blank pixels even on a display with zero alpha.
+    radius = SNIPER_RETICLE_RADIUS + 1
+    size = 2 * radius + 1
+    reticle = pygame.Surface((size, size), depth=32)
+    reticle.fill((0, 0, 0))
+    reticle.set_colorkey((0, 0, 0))
+    for ox, oy in SNIPER_RETICLE_EDGE_OFFSETS:
+        for dy, start, width in SNIPER_RETICLE_ROWS:
+            reticle.fill(SNIPER_RETICLE_EDGE, (radius + start + ox, radius + dy + oy, width, 1))
+    for dy, start, width in SNIPER_RETICLE_ROWS:
+        reticle.fill(color, (radius + start, radius + dy, width, 1))
+    return reticle
+
+
 def run_pygame(pygame, *, chinese=True):
     pygame.display.init()
     pygame.font.init()
@@ -201,6 +219,7 @@ def run_pygame(pygame, *, chinese=True):
         window_focused = True
         pointer_visible = True
         arrow = make_crystal_arrow(pygame)
+        reticles = {color: make_sniper_reticle(pygame, color) for color in ('#101010', '#e51c2c')}
         previous = perf_counter()
         while True:
             now = perf_counter()
@@ -305,9 +324,8 @@ def run_pygame(pygame, *, chinese=True):
             interface.tick(dt, movement_keys)
             hovered = window_focused and pygame.mouse.get_focused()
             draw_arrow = hovered and use_crystal_pointer(interface)
-            show_pointer = not hovered or (
-                not draw_arrow and interface.endless_aim(*interface.pointer) is None
-            )
+            draw_reticle = hovered and not draw_arrow and interface.endless_aim(*interface.pointer) is not None
+            show_pointer = not (draw_arrow or draw_reticle)
             if pointer_visible != show_pointer:
                 pointer_visible = show_pointer
                 pygame.mouse.set_visible(pointer_visible)
@@ -315,6 +333,9 @@ def run_pygame(pygame, *, chinese=True):
             interface.canvas.present()
             if draw_arrow:
                 screen.blit(arrow, (mouse_x, mouse_y), special_flags=pygame.BLEND_PREMULTIPLIED)
+            elif draw_reticle:
+                reticle = reticles[interface.crosshair_color]
+                screen.blit(reticle, reticle.get_rect(center=(mouse_x, mouse_y)))
             pygame.display.flip()
     finally:
         pygame.quit()
