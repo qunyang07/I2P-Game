@@ -82,6 +82,7 @@ class Game:
         self.entrances = endless.ENTRANCES if survival else ENTRANCES
         self.endless_ready = survival
         self.endless_cleared = 0
+        self.standard_cleared = 0
         self.event = self.next_event = None
         self.bear_side = 0
         self.endless_boss_states = {}
@@ -96,6 +97,7 @@ class Game:
         self.event_rng = random.Random()
         self.queue_wave()
         self.boss_spawned = False
+        self.boss_is_practice = False
         self.boss_shifts = []
         self.boss_deaths = []
         self.sounds = set()  # Cues raised since the interface last played them.
@@ -172,6 +174,13 @@ class Game:
     @property
     def enemies_remaining(self):
         return self.wave_total - self.spawned + sum(enemy.hp > 0 for enemy in self.enemies)
+
+    @property
+    def standard_boss_due(self):
+        return not self.boss_spawned and (
+            self.wave == BOSS_WAVE
+            or (self.difficulty == 'hard' and self.wave == len(self.waves) - 1)
+        )
 
     def pad_unlock_cost(self, index):
         if self.mode == 'endless' and endless.INNER_PAD_COUNT <= index < len(self.pads):
@@ -273,6 +282,7 @@ class Game:
         self.boss_preparation = False
         self.boss_phase = 0
         self.endless_cleared = self.wave
+        self.standard_cleared = self.wave
         self.endless_ready = False
         self.phase = 'combat'
         self.reset_boss_attacks()
@@ -290,7 +300,8 @@ class Game:
             if self.mode == 'endless':
                 self.spawn_endless_boss(kind_index)
             else:
-                self.spawn_boss(kind_index)
+                self.spawn_boss(kind_index, scheduled=False)
+                self.phase = 'combat'
             self.enemies[-1].x, self.enemies[-1].y = x, y
             self.enemies[-1].facing_right = self.base[0] > x
             self.used_developer_tools = True
@@ -530,7 +541,7 @@ class Game:
             return_to_prep = self.boss_preparation or (
                 self.mode == 'endless' and self.endless_cleared == self.wave + 1
             ) or (
-                self.difficulty == 'hard' and self.wave == BOSS_WAVE and self.boss_encounters == 1
+                self.difficulty == 'hard' and self.wave == BOSS_WAVE and self.boss_spawned
                 and self.spawned == self.wave_total and not self.enemies
             )
             self.phase = 'prepare' if return_to_prep else 'combat'
@@ -797,7 +808,7 @@ class Game:
             ))
         self.spawned += 1
 
-    def spawn_boss(self, kind_index=None):
+    def spawn_boss(self, kind_index=None, *, scheduled=True):
         if kind_index is None:
             final_hard_wave = self.difficulty == 'hard' and self.wave == len(self.waves) - 1
             kind_index = SHARK_BOSS_KIND if final_hard_wave else BOSS_KIND
@@ -806,18 +817,20 @@ class Game:
         top = self.field[1] + kind.radius
         bottom = self.field[1] + self.field[3] - kind.radius
         y = self.rng.uniform(top, bottom)
-        hp = standard_boss_hp(kind, self.wave, self.difficulty, self.boss_encounters + 1)
+        encounter = 2 if self.difficulty == 'hard' and self.wave > BOSS_WAVE else 1
+        hp = standard_boss_hp(kind, self.wave, self.difficulty, encounter)
         self.boss_phase = 0
         self.reset_boss_attacks()
-        self.boss_preparation = False
+        self.boss_is_practice = not scheduled
+        if scheduled:
+            self.boss_preparation = False
+            self.boss_spawned = True
         self.enemies.append(Enemy(kind_index, x, y, hp, hp, facing_right=self.base[0] > x))
-        self.boss_spawned = True
         self.boss_encounters += 1
         self.sounds.add('boss_enter')
         for tower in self.towers:
             if tower:
                 tower.locked = False
-        encounter = self.boss_encounters
         if kind_index == SHARK_BOSS_KIND:
             self.message(f'{kind.name[0]} 出現！', f'{kind.name[1]} has arrived!')
         elif self.difficulty == 'hard':
@@ -893,7 +906,7 @@ class Game:
                 continue
             self.reset_boss_attacks()
             if self.boss_phase + 1 >= BOSS_PHASE_COUNT:
-                if self.difficulty == 'hard' and self.boss_encounters == 1:
+                if self.difficulty == 'hard' and self.wave == BOSS_WAVE and not self.boss_is_practice:
                     self.relics.pending.append(enemy.kind)
                 for tower in self.towers:
                     if tower:
@@ -1845,11 +1858,11 @@ class Game:
             child.attack_pose = AttackPose(enemy.x - child.x, enemy.y - child.y, lift=10, duration=0.22)
             yield child
 
-    def remove_defeated(self):
+    def remove_defeated(self, *, ending_run=False):
         survivors = []
         for enemy in self.enemies:
             # Resolve eggs after damage so a hit on the last tick can still break one.
-            if enemy.is_milk_egg:
+            if enemy.is_milk_egg and not ending_run:
                 if enemy.hp > 0 and enemy.hatch_left > 1e-9:
                     survivors.append(enemy)
                 else:
@@ -1863,8 +1876,15 @@ class Game:
             if enemy.hp > 0:
                 survivors.append(enemy)
                 continue
+            boss = ENEMY_KINDS[enemy.kind].boss
+            if ending_run and (enemy.is_milk_egg
+                               or (boss and self.boss_phase_for(enemy) < BOSS_PHASE_COUNT - 1)):
+                continue
             self.kills += 1
-            self.sounds.add('boss_death' if ENEMY_KINDS[enemy.kind].boss else 'defeat')
+            self.stats.bosses += int(boss)
+            if ending_run:
+                continue
+            self.sounds.add('boss_death' if boss else 'defeat')
             if not enemy.giant:  # Giants and eggs already have their own break effects.
                 self.attack_effects.append(AttackEffect(
                     'defeat', (enemy.x, enemy.y - enemy.radius),
@@ -1878,7 +1898,6 @@ class Game:
             # Hatchlings count for XP and kills but never drop resources.
             if enemy.is_clone:
                 continue
-            boss = ENEMY_KINDS[enemy.kind].boss
             if self.mode == 'endless' and boss:
                 parts = 16 if self.night_event else 12
             else:
@@ -1887,7 +1906,6 @@ class Game:
                     parts *= late_waves.ELITE_LOOT_MULTIPLIER
             rewards = (False,) * parts + (True,) * (parts * ENERGY_PER_PART)
             if boss:
-                self.stats.bosses += 1
                 self.boss_deaths.append(BossDeath(enemy, rewards))
                 continue
             self.scatter_drops(enemy.x, enemy.y, rewards)
@@ -1932,6 +1950,8 @@ class Game:
         if self.dev_invincible:
             return False
         if self.player_hp == 0 or self.base_hp == 0:
+            if self.phase != 'loss':
+                self.remove_defeated(ending_run=True)
             self.phase = 'loss'
             self.sounds.add('loss')
             self.loss_reason = ('禮堂耐久已歸零', 'The auditorium fell') if self.base_hp == 0 else (
@@ -2078,25 +2098,22 @@ class Game:
             return
 
         # Pause after boss-gate waves so the player can prepare for the boss.
-        boss_due = (
-            (self.wave == BOSS_WAVE and self.boss_encounters == 0)
-            or (self.difficulty == 'hard' and self.wave == len(self.waves) - 1
-                and self.boss_encounters == 1)
-        )
-        if (boss_due and self.spawned == len(self.waves[self.wave])
-                and not self.enemies and not self.boss_preparation):
+        wave_empty = self.spawned == len(self.waves[self.wave]) and not self.enemies
+        if self.standard_boss_due and wave_empty and not self.boss_preparation:
             self.boss_preparation = True
             self.phase = 'prepare'
             self.message(f'第 {self.wave + 1} 波敵人已清除，可建塔或升級後再迎戰 Boss',
                          f'Wave {self.wave + 1} cleared. Prepare for the boss.')
 
+        if wave_empty and not self.standard_boss_due and not self.boss_preparation:
+            self.standard_cleared = self.wave + 1
+
         if self.xp >= self.next_xp:
             self.offer_upgrades()
         elif self.boss_preparation:
             self.phase = 'prepare'
-        elif self.spawned == len(self.waves[self.wave]) and not self.enemies:
-            if (self.wave == len(self.waves) - 1 and self.boss_spawned
-                    and (self.difficulty != 'hard' or self.boss_encounters >= 2)):
+        elif wave_empty:
+            if self.wave == len(self.waves) - 1 and self.boss_spawned:
                 self.phase = 'win'
                 self.sounds.add('win')
             elif self.wave < len(self.waves) - 1:

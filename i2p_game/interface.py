@@ -2220,8 +2220,11 @@ class Interface:
                 encounter = f'　場上 {len(bosses)} 隻'
                 encounter_en = f' · {len(bosses)} active'
         elif game.difficulty == 'hard':
-            encounter = f'  第 {game.boss_encounters} 場'
-            encounter_en = f'  FIGHT {game.boss_encounters}'
+            if game.boss_is_practice:
+                encounter, encounter_en = '  測試', '  PRACTICE'
+            else:
+                number = 1 if game.wave <= BOSS_WAVE else 2
+                encounter, encounter_en = f'  第 {number} 場', f'  FIGHT {number}'
         width = right - x
         boss_phase = game.boss_phase_for(boss)
         shark = boss.kind == SHARK_BOSS_KIND
@@ -2266,11 +2269,7 @@ class Interface:
             else:
                 mode_name = ('無限模式', 'ENDLESS MODE')
         else:
-            waiting_boss = int(
-                (game.wave == BOSS_WAVE and game.boss_encounters == 0)
-                or (game.difficulty == 'hard' and game.wave == len(game.waves) - 1
-                    and game.boss_encounters == 1)
-            )
+            waiting_boss = int(game.standard_boss_due)
             left = len(game.waves[game.wave]) - game.spawned + len(game.enemies) + waiting_boss
             mode_name = ('困難模式', 'HARD MODE') if game.difficulty == 'hard' else (
                 '普通模式', 'NORMAL',
@@ -3082,7 +3081,7 @@ class Interface:
             reason = game.loss_reason
         self.label(576, 159 + offset, *reason, 16, MUTED, 'center')
 
-        waves = game.endless_cleared if endless_mode else game.wave + int(victory)
+        waves = game.endless_cleared if endless_mode else game.standard_cleared
         minutes, seconds = divmod(int(game.elapsed), 60)
         metrics = (
             ('守住波數', 'Waves cleared', f'{waves:,}', GOLD),

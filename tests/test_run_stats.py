@@ -1,11 +1,110 @@
 import unittest
+from unittest.mock import Mock
 
-from i2p_game.config import BOSS_PHASE_COUNT, DEFENSES
-from i2p_game.game import Game
+from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT, BOSS_WAVE, DEFENSES, SHARK_BOSS_KIND
+from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME, Game
+from i2p_game.interface import Interface
 from i2p_game.models import Drop, Enemy, Projectile, RunStats
 
 
 class RunStatsTests(unittest.TestCase):
+    def test_practice_boss_preserves_scheduled_bosses_and_victory(self):
+        for difficulty in ('normal', 'hard'):
+            with self.subTest(difficulty=difficulty):
+                game = Game()
+                game.reset(difficulty)
+                self.assertTrue(game.dev_place_enemy(BOSS_KIND, 300, 300))
+                self.finish_boss(game)
+                while game.wave < BOSS_WAVE:
+                    game.spawned = game.wave_total
+                    game.resolve_wave()
+                    game.advance_wave()
+                game.spawned = game.wave_total
+                game.resolve_wave()
+                self.assertTrue(game.boss_preparation)
+                self.assertEqual(game.standard_cleared, BOSS_WAVE)
+                self.assertTrue(game.dev_place_enemy(SHARK_BOSS_KIND, 300, 300))
+                self.assertEqual(game.phase, 'combat')
+                self.finish_boss(game)
+                self.assertEqual(game.phase, 'prepare')
+                self.assertTrue(game.boss_preparation)
+                game.advance_wave()
+                self.assertEqual([boss.kind for boss in game.enemies], [BOSS_KIND])
+                self.finish_boss(game)
+                if difficulty == 'hard':
+                    self.assertTrue(game.relics.choose(game, 0))
+                    while game.wave < len(game.waves) - 1:
+                        game.advance_wave()
+                        game.spawned = game.wave_total
+                        game.resolve_wave()
+                    self.assertTrue(game.boss_preparation)
+                    game.advance_wave()
+                    self.assertEqual([boss.kind for boss in game.enemies], [SHARK_BOSS_KIND])
+                    self.finish_boss(game)
+                self.assertEqual(game.phase, 'win')
+                self.assertEqual(game.standard_cleared, len(game.waves))
+
+    @staticmethod
+    def finish_boss(game):
+        game.spawn_wait = 100
+        for stage in range(BOSS_PHASE_COUNT):
+            game.enemies[0].hp = 0
+            game.update(BOSS_NOTICE_TIME if stage else 0.01, 0, 0)
+        game.xp = 0
+        game.update(BOSS_DEATH_TIME, 0, 0)
+        game.xp = 0
+
+    def test_cleared_wave_is_shown_if_a_stray_projectile_ends_preparation(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        game = ui.game
+        game.reset()
+        game.spawned = game.wave_total
+        game.resolve_wave()
+        game.advance_wave()
+        game.spawned = game.wave_total
+        x, y = game.base
+        game.player_x, game.player_y = x - 205, y
+        game.base_hp = 1
+        game.enemies = [Enemy(2, x - 183, y, 1, 100)]
+        game.update(0.05, 0, 0)
+        self.assertEqual((game.phase, game.standard_cleared), ('prepare', 2))
+        for _ in range(20):
+            game.update(0.05, 0, 0)
+        self.assertEqual(game.phase, 'loss')
+        ui.draw_result(False)
+        labels = [call.args[2] for call in ui.canvas.text.call_args_list]
+        self.assertEqual(labels[labels.index('Waves cleared') + 1], '2')
+
+    def test_loss_counts_simultaneous_kills_and_only_final_boss_phases(self):
+        for mode in ('standard', 'endless'):
+            for boss_phase in (0, BOSS_PHASE_COUNT - 1):
+                with self.subTest(mode=mode, boss_phase=boss_phase):
+                    game = Game()
+                    game.reset(mode=mode)
+                    if mode == 'endless':
+                        game.advance_wave()
+                        game.spawn_endless_boss()
+                        game.boss_state(game.enemies[0]).phase = boss_phase
+                    else:
+                        game.spawn_boss()
+                        game.boss_phase = boss_phase
+                    boss = game.enemies[0]
+                    boss.x, boss.y, boss.hp = 100, 300, 1
+                    game.enemies.append(Enemy(0, 700, 300, 1, 1))
+                    game.base_hp = 1
+                    game.spawn_wait = 100
+                    game.projectiles = [
+                        Projectile(boss.x, boss.y, 0, 0, 1, 0, 0, owner='player'),
+                        Projectile(700, 300, 0, 0, 1, 0, 0, owner='player'),
+                        Projectile(*game.base, 0, 0, 1, 0, 0, target_type='base'),
+                    ]
+                    game.update(0.01, 0, 0)
+                    self.assertEqual(game.phase, 'loss')
+                    boss_kills = int(boss_phase == BOSS_PHASE_COUNT - 1)
+                    self.assertEqual((game.kills, game.stats.bosses), (1 + boss_kills, boss_kills))
+                    game.update(0.01, 0, 0)
+                    self.assertEqual(game.kills, 1 + boss_kills)
+
     def test_shields_and_overkill_do_not_inflate_damage(self):
         game = Game()
         enemy = Enemy(0, 300, 300, 50, 50, shield_hits=1)
