@@ -3,8 +3,9 @@
 from .artwork import ASSET_DIR
 from .audio import load_sounds
 from .config import (
-    BG, HEIGHT, MAX_WINDOW_SCALE, MIN_WINDOW_SCALE, WIDTH,
+    BG, FIELD, HEIGHT, MAX_WINDOW_SCALE, MIN_WINDOW_SCALE, WIDTH,
 )
+from .geometry import inside
 from .interface import Interface
 from .canvas import PygameCanvas, TkCanvas
 from math import ceil
@@ -131,6 +132,32 @@ def load_melee_sound(pygame):
         return None
 
 
+def gold_pointer(ui):
+    """Keep the original pointer inside standard combat and the Endless reticle."""
+    if ui.game.phase != 'combat' or ui.developer_open:
+        return True
+    if ui.game.mode == 'endless':
+        return ui.endless_aim(*ui.pointer) is None
+    return not inside(*ui.pointer, FIELD)
+
+
+def make_gold_arrow(pygame):
+    """Draw the faceted arrow once, with its tip at the click position."""
+    arrow = pygame.Surface((36, 36), pygame.SRCALPHA)
+    def facet(color, *points):
+        pygame.draw.polygon(arrow, color, points)
+
+    facet((90, 168, 218, 155), (4, 4), (35, 15), (21, 20), (15, 35))
+    facet('#171717', (0, 0), (33, 11), (18, 18), (11, 33))
+    facet('#fffef5', (1, 1), (30, 11), (17, 17), (11, 30))
+    facet('#fff1a9', (3, 3), (27, 11), (16, 16))
+    facet('#fff9dd', (3, 3), (27, 11), (20, 11))
+    facet('#843f06', (3, 3), (16, 16), (11, 27))
+    facet('#ca820c', (5, 8), (15, 16), (11, 27))
+    facet('#ffda45', (9, 18), (14, 18), (11, 27))
+    return arrow
+
+
 def run_pygame(pygame, *, chinese=True):
     pygame.display.init()
     pygame.font.init()
@@ -155,6 +182,7 @@ def run_pygame(pygame, *, chinese=True):
         text_input_rect = None
         window_focused = True
         pointer_visible = True
+        arrow = make_gold_arrow(pygame)
         previous = perf_counter()
         while True:
             now = perf_counter()
@@ -257,12 +285,18 @@ def run_pygame(pygame, *, chinese=True):
                 movement_keys.add('s')
             movement_keys.update(current_windows_keys & {'w', 'a', 's', 'd'})
             interface.tick(dt, movement_keys)
-            show_pointer = not window_focused or interface.endless_aim(*interface.pointer) is None
+            hovered = window_focused and pygame.mouse.get_focused()
+            draw_arrow = hovered and gold_pointer(interface)
+            show_pointer = not hovered or (
+                not draw_arrow and interface.endless_aim(*interface.pointer) is None
+            )
             if pointer_visible != show_pointer:
                 pointer_visible = show_pointer
                 pygame.mouse.set_visible(pointer_visible)
             interface.draw()
             interface.canvas.present()
+            if draw_arrow:
+                screen.blit(arrow, (mouse_x, mouse_y))
             pygame.display.flip()
     finally:
         pygame.quit()
