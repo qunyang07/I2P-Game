@@ -132,7 +132,7 @@ def load_melee_sound(pygame):
         return None
 
 
-def gold_pointer(ui):
+def use_crystal_pointer(ui):
     """Keep the original pointer inside standard combat and the Endless reticle."""
     if ui.game.phase != 'combat' or ui.developer_open:
         return True
@@ -141,21 +141,39 @@ def gold_pointer(ui):
     return not inside(*ui.pointer, FIELD)
 
 
-def make_gold_arrow(pygame):
-    """Draw the faceted arrow once, with its tip at the click position."""
-    arrow = pygame.Surface((36, 36), pygame.SRCALPHA)
-    def facet(color, *points):
-        pygame.draw.polygon(arrow, color, points)
+def make_crystal_arrow(pygame):
+    """Return a premultiplied cursor. The top left tip is the hotspot."""
+    art = pygame.Surface((96, 160), pygame.SRCALPHA)
+    art.fill((0, 0, 0, 0))
 
-    facet((90, 168, 218, 155), (4, 4), (35, 15), (21, 20), (15, 35))
-    facet('#171717', (0, 0), (33, 11), (18, 18), (11, 33))
-    facet('#fffef5', (1, 1), (30, 11), (17, 17), (11, 30))
-    facet('#fff1a9', (3, 3), (27, 11), (16, 16))
-    facet('#fff9dd', (3, 3), (27, 11), (20, 11))
-    facet('#843f06', (3, 3), (16, 16), (11, 27))
-    facet('#ca820c', (5, 8), (15, 16), (11, 27))
-    facet('#ffda45', (9, 18), (14, 18), (11, 27))
-    return arrow
+    def facet(color, *points):
+        pygame.draw.polygon(art, color, points)
+
+    # Bevels of the dark metal housing, from the tip clockwise.
+    facet('#2d222e', (0, 0), (95, 94), (67, 159), (0, 134))
+    facet('#896e76', (4, 10), (90, 95), (65, 153), (4, 131))
+    facet('#b59a97', (4, 10), (90, 95), (66, 96), (23, 53))
+    facet('#e5c6bc', (4, 10), (52, 63), (24, 52))
+    facet('#735f70', (4, 10), (21, 53), (21, 112), (4, 131))
+    facet('#ae9396', (5, 20), (13, 64), (6, 124))
+    facet('#594451', (4, 131), (21, 112), (53, 123), (65, 153))
+    facet('#78606a', (8, 131), (23, 118), (63, 151))
+    facet('#493744', (90, 95), (65, 153), (53, 123), (66, 96))
+    facet('#68515c', (86, 99), (65, 149), (59, 124))
+    facet('#ddc8d4', (5, 130), (20, 109), (23, 113))
+    facet('#dfced5', (90, 95), (62, 98), (63, 93))
+    facet('#bca7c3', (65, 151), (49, 122), (54, 120))
+    # Silver lip, recessed socket and cyan crystal.
+    facet('#a7c9ed', (17, 45), (70, 96), (54, 127), (17, 114))
+    facet('#203653', (20, 51), (67, 96), (52, 124), (20, 113))
+    facet('#16b9ed', (25, 63), (61, 97), (49, 118), (25, 109))
+    facet('#73f9ff', (25, 63), (42, 95), (25, 109))
+    facet('#30dffa', (25, 63), (61, 97), (42, 95))
+    facet('#92ffff', (27, 68), (59, 96), (41, 92))
+    facet('#009bdc', (25, 109), (43, 102), (49, 118))
+    facet('#f1ffff', (37, 85), (43, 93), (56, 97), (42, 97), (32, 104), (39, 95))
+    # Only opaque facets over transparent black: averaging gives premultiplied edges.
+    return pygame.transform.smoothscale(art, (24, 40))
 
 
 def run_pygame(pygame, *, chinese=True):
@@ -182,7 +200,7 @@ def run_pygame(pygame, *, chinese=True):
         text_input_rect = None
         window_focused = True
         pointer_visible = True
-        arrow = make_gold_arrow(pygame)
+        arrow = make_crystal_arrow(pygame)
         previous = perf_counter()
         while True:
             now = perf_counter()
@@ -286,7 +304,7 @@ def run_pygame(pygame, *, chinese=True):
             movement_keys.update(current_windows_keys & {'w', 'a', 's', 'd'})
             interface.tick(dt, movement_keys)
             hovered = window_focused and pygame.mouse.get_focused()
-            draw_arrow = hovered and gold_pointer(interface)
+            draw_arrow = hovered and use_crystal_pointer(interface)
             show_pointer = not hovered or (
                 not draw_arrow and interface.endless_aim(*interface.pointer) is None
             )
@@ -296,7 +314,7 @@ def run_pygame(pygame, *, chinese=True):
             interface.draw()
             interface.canvas.present()
             if draw_arrow:
-                screen.blit(arrow, (mouse_x, mouse_y))
+                screen.blit(arrow, (mouse_x, mouse_y), special_flags=pygame.BLEND_PREMULTIPLIED)
             pygame.display.flip()
     finally:
         pygame.quit()
