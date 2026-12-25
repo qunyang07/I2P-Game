@@ -19,6 +19,7 @@ CUES = {
     'pickup': (0.28, 0.06),
     'build': (0.50, 0.10),
     'upgrade': (0.42, 0.10),
+    'level_up': (0.42, 0.0),
     'shield_break': (0.45, 0.10),
     'charge': (0.38, 1.0),
     'boss_enter': (0.48, 1.0),
@@ -29,7 +30,7 @@ CUES = {
     'win': (0.55, 1.0),
     'loss': (0.45, 1.0),
 }
-PRIORITY = {'charge', 'boss_enter', 'boss_death', 'win', 'loss'}
+PRIORITY = {'charge', 'boss_enter', 'boss_death', 'level_up', 'win', 'loss'}
 
 
 class SoundBank:

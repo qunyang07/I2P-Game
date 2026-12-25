@@ -8,6 +8,17 @@ from .endless import GIANT_SIZE
 
 
 @dataclass
+class RunStats:
+    damage: dict[str, int] = field(default_factory=dict)
+    bosses: int = 0
+    parts_collected: int = 0
+    energy_collected: int = 0
+    construction_parts: int = 0
+    construction_energy: int = 0
+    repairs: int = 0
+
+
+@dataclass
 class AttackPose:
     dx: float = 0.0
     dy: float = 0.0
@@ -178,6 +189,14 @@ class Projectile:
     owner: str = 'tower'
     pierces: int = 0
     hit_targets: list = field(default_factory=list, compare=False)
+
+    @property
+    def damage_source(self):
+        if self.owner == 'tower':
+            return 'egg'
+        if self.owner == 'player':
+            return 'ranged'
+        return 'skill'
 
     @property
     def visual_style(self):

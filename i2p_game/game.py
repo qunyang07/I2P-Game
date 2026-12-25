@@ -37,7 +37,9 @@ from .endless_upgrades import (
 )
 from .geometry import distance, slide_past_circle
 from .relics import AURA_RADIUS, Relics
-from .models import AttackEffect, AttackPose, BossDeath, DamageNumber, Drop, Enemy, LakeFrog, Projectile, Tower
+from .models import (
+    AttackEffect, AttackPose, BossDeath, DamageNumber, Drop, Enemy, LakeFrog, Projectile, RunStats, Tower,
+)
 from .shark_attacks import (
     DASH_COOLDOWN, DASH_HALF_WIDTH, DASH_RECOVERY, DASH_TRAVEL, DASH_TRIGGER, DASH_WARNING,
     GEYSER_COOLDOWN, GEYSER_RADIUS, GEYSER_TRIGGER, GEYSER_VISUAL_TIME, SharkDash,
@@ -124,6 +126,7 @@ class Game:
         self.attack_wait = self.hurt_wait = 0.0
         self.melee_wait = self.melee_flash = 0.0
         self.parts = self.energy = self.kills = self.xp = 0
+        self.stats = RunStats()
         self.level, self.next_xp = 1, 100
         self.reroll_used = False
         self.upgrade_choices = ()
@@ -373,12 +376,15 @@ class Game:
     def can_afford(self, cost):
         return self.parts >= cost[0] and self.energy >= cost[1]
 
-    def spend(self, cost):
+    def spend(self, cost, *, construction=False):
         if not self.can_afford(cost):
             self.message('資源不足', 'Insufficient resources', error=True)
             return False
         self.parts -= cost[0]
         self.energy -= cost[1]
+        if construction:
+            self.stats.construction_parts += cost[0]
+            self.stats.construction_energy += cost[1]
         return True
 
     @property
@@ -393,6 +399,7 @@ class Game:
             self.message('禮堂耐久已滿', 'Auditorium durability is full', error=True)
             return
         if self.spend((self.repair_cost, 0)):
+            self.stats.repairs += 1
             restored = min(REPAIR_HP, MAX_BASE_HP - self.base_hp)
             self.base_hp += restored
             self.add_attack_effect('repair', self.base, radius=BASE_RADIUS, duration=0.90)
@@ -408,7 +415,7 @@ class Game:
             self.message('這個建造點已有防禦設施', 'This pad is already occupied', error=True)
             return
         defense = DEFENSES[kind]
-        if self.spend(defense.cost):
+        if self.spend(defense.cost, construction=True):
             self.towers[self.selected_pad] = Tower(
                 kind, hp=self.build_hp(defense), max_hp=self.build_hp(defense),
                 wait=defense.interval if defense.mode == 'vending' else 0,
@@ -424,7 +431,7 @@ class Game:
         if self.unlocked_pads[index]:
             self.message('這個建造點已解鎖', 'This pad is already unlocked', error=True)
             return
-        if self.spend(cost):
+        if self.spend(cost, construction=True):
             self.unlocked_pads[index] = True
             self.selected_pad = index
             self.message('額外建造點已解鎖', 'Extra defense slot unlocked')
@@ -440,7 +447,7 @@ class Game:
         cost = tower_upgrade_cost(tower.upgrade_level, endless_mode)
         if cost is None:
             self.message('這個設施已達最高等級', 'This defense is fully upgraded', error=True)
-        elif self.spend(cost):
+        elif self.spend(cost, construction=True):
             tower.upgrade_level += 1
             if DEFENSES[tower.kind].mode == 'wall':
                 tower.max_hp += (44 if tower.upgrade_level == 2 else
@@ -515,7 +522,7 @@ class Game:
         self.level_fx_left = LEVEL_EFFECT_TIME
         self.next_xp = 100 + (self.level - 1) * 60
         self.apply_upgrade(upgrade)
-        self.sounds.add('upgrade')
+        self.sounds.add('level_up')
         if self.xp >= self.next_xp:
             self.offer_upgrades()
         else:
@@ -569,7 +576,7 @@ class Game:
                 self.tutorial_hit = True
         return True
 
-    def damage_enemy(self, enemy, damage, origin, *, melee=False, tower=False):
+    def damage_enemy(self, enemy, damage, origin, *, melee=False, tower=False, source='skill'):
         if enemy.hp <= 0 or damage <= 0:
             return
         self.sounds.add('hit')
@@ -589,7 +596,12 @@ class Game:
                 damage = round(damage * 1.35)
         elif 'mark' in self.relics.owned:
             enemy.mark_left = 3.0
-        self.show_damage_number(enemy.x, enemy.y, min(enemy.hp, damage))
+        if melee:
+            source = 'melee'
+        dealt = min(enemy.hp, damage)
+        totals = self.stats.damage
+        totals[source] = totals.get(source, 0) + dealt
+        self.show_damage_number(enemy.x, enemy.y, dealt)
         enemy.hp -= damage
         # Let a volley share one flash so sustained fire can't wash out the sprite.
         if enemy.hit_pose is None or melee:
@@ -710,8 +722,10 @@ class Game:
                 self.sounds.add('pickup')
                 if drop.energy:
                     self.energy += 1
+                    self.stats.energy_collected += 1
                 else:
                     self.parts += 1
+                    self.stats.parts_collected += 1
             else:
                 drop.attracted = True
                 drop.x += dx / gap * travel
@@ -1512,7 +1526,7 @@ class Game:
                 self.sounds.add('bark')
                 for enemy in targets:
                     impact = (enemy.x, enemy.y)
-                    self.damage_enemy(enemy, damage, pad, tower=True)
+                    self.damage_enemy(enemy, damage, pad, tower=True, source=defense.mode)
                     if enemy.hp <= 0 or enemy.is_milk_egg or enemy.control_count >= MAX_CONTROLS_PER_ENEMY:
                         self.add_attack_effect('bark_hit', impact, impact, duration=0.27)
                         continue
@@ -1605,7 +1619,7 @@ class Game:
                     damage = 180 if level == 1 else 240 if level == 2 else 320
                 else:
                     damage = target.hp
-                self.damage_enemy(target, damage, pad, tower=True)
+                self.damage_enemy(target, damage, pad, tower=True, source=defense.mode)
                 if endless_mode and level >= PERK_LEVEL:
                     self.lake_frogs.append(LakeFrog(*pad, damage=22 + 3 * (level - PERK_LEVEL)))
                 tower.wait = cooldown
@@ -1617,7 +1631,7 @@ class Game:
                 continue
 
             damage = tower_damage(defense.damage, level, endless_mode)
-            self.damage_enemy(target, damage, pad, tower=True)
+            self.damage_enemy(target, damage, pad, tower=True, source=defense.mode)
             self.add_attack_effect('defender_hit', pad, (target.x, target.y))
             tower.wait = cooldown
             tower.wait_total = tower.wait
@@ -1648,7 +1662,7 @@ class Game:
         for enemy in self.enemies:
             reach = LAKE_FROG_BLAST_RADIUS + enemy.radius
             if enemy.hp > 0 and distance(frog.x, frog.y, enemy.x, enemy.y) <= reach:
-                self.damage_enemy(enemy, frog.damage, (frog.x, frog.y), tower=True)
+                self.damage_enemy(enemy, frog.damage, (frog.x, frog.y), tower=True, source='trap')
         self.add_attack_effect('splash', (frog.x, frog.y),
                                radius=LAKE_FROG_BLAST_RADIUS, duration=0.44)
 
@@ -1753,8 +1767,9 @@ class Game:
                         continue
                     impact_x, impact_y = point_at(t)
                     self.projectile_impact(projectile, (impact_x, impact_y), cue_origin)
+                    source = projectile.damage_source
                     self.damage_enemy(first_hit, projectile.damage, cue_origin,
-                                      tower=projectile.owner == 'tower')
+                                      tower=projectile.owner == 'tower', source=source)
                     if projectile.owner == 'player':
                         self.relics.chain(self, first_hit, projectile.damage)
                     if projectile.splash_radius:
@@ -1763,7 +1778,7 @@ class Game:
                                 enemy.x, enemy.y, impact_x, impact_y
                             ) <= projectile.splash_radius:
                                 self.damage_enemy(enemy, projectile.splash_damage,
-                                                  (impact_x, impact_y), tower=True)
+                                                  (impact_x, impact_y), tower=True, source=source)
                     if not projectile.pierces:
                         consumed = True
                         break
@@ -1872,6 +1887,7 @@ class Game:
                     parts *= late_waves.ELITE_LOOT_MULTIPLIER
             rewards = (False,) * parts + (True,) * (parts * ENERGY_PER_PART)
             if boss:
+                self.stats.bosses += 1
                 self.boss_deaths.append(BossDeath(enemy, rewards))
                 continue
             self.scatter_drops(enemy.x, enemy.y, rewards)

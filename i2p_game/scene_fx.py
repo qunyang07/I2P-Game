@@ -51,7 +51,7 @@ def result_offset(age):
     """Fall from above the window, then trace successively smaller ballistic arcs."""
     t = max(0, age - LOSS_SCENE)
     if t < FALL_TIME:
-        return round(-570 * (1 - (t / FALL_TIME) ** 2))
+        return round(-650 * (1 - (t / FALL_TIME) ** 2))
     t -= FALL_TIME
     for duration, height in BOUNCES:
         if t < duration:

@@ -34,6 +34,18 @@ class CueTests(unittest.TestCase):
         g.upgrade_tower()
         self.assertEqual(self.heard(), set())
 
+    def test_level_up_only_plays_when_a_choice_is_confirmed(self):
+        g = self.game
+        g.xp = 260
+        g.offer_upgrades()
+        self.assertTrue(g.reroll_upgrades())
+        self.assertFalse(g.choose_upgrade(-1))
+        self.assertEqual(self.heard(), set())
+        for level in (2, 3):
+            self.assertTrue(g.choose_upgrade(0))
+            self.assertEqual(g.level, level)
+            self.assertEqual(self.heard(), {'level_up'})
+
     def test_combat_cues(self):
         g = self.game
         g.advance_wave()

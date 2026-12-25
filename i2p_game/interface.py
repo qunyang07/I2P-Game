@@ -3021,37 +3021,99 @@ class Interface:
                         self.select_player_upgrade, PURPLE, True, size=16, hotkey='R')
             self.label(798, 499, '每次升級限一次', 'Once per level', 15, MUTED, 'center')
 
+    def draw_damage_stats(self, top):
+        damage = self.game.stats.damage
+        total = sum(damage.values())
+        self.pixel_frame((174, top, 510, 280), FRAME_INK)
+        self.label(195, top + 29, '傷害分布', 'Damage breakdown', 19, GOLD)
+        self.label(663, top + 29, f'總計 {total:,}', f'Total {total:,}', 16, TEXT, 'e')
+        self.canvas.rect(195, top + 51, 468, 2, FRAME_INSET)
+        if not total:
+            self.label(429, top + 162, '本局未造成傷害', 'No damage dealt', 17, MUTED, 'center')
+            return
+
+        sources = {
+            'ranged': (('玩家遠程', 'Ranged'), BLUE),
+            'melee': (('玩家近戰', 'Melee'), GREEN),
+            'skill': (('遺物與環繞蛋', 'Relics & orbit'), RED),
+        }
+        for defense in DEFENSES:
+            sources[defense.mode] = defense.name, defense.color
+        for row, (source, amount) in enumerate(sorted(damage.items(), key=lambda pair: -pair[1])):
+            name, color = sources[source]
+            y = top + 78 + row * 35
+            share = amount / total
+            self.label(195, y, *name, 15, TEXT)
+            self.canvas.rect(342, y - 5, 130, 10, FRAME_INSET)
+            self.canvas.rect(342, y - 5, max(1, round(130 * share)), 10, color)
+            self.text(592, y, f'{amount:,}', 15 if amount < 10_000_000 else 12, TEXT, 'e')
+            percent = '<0.1%' if share < 0.001 else f'{share:.1%}'
+            self.text(663, y, percent, 15, color, 'e')
+
+    def draw_resource_stats(self, top):
+        stats = self.game.stats
+        self.pixel_frame((700, top, 278, 280), FRAME_INK)
+        self.label(721, top + 29, '資源與維修', 'Resources & repairs', 19, GOLD)
+        self.canvas.rect(721, top + 51, 236, 2, FRAME_INSET)
+        rows = (
+            ('拾取零件', 'Parts collected', stats.parts_collected),
+            ('拾取能量', 'Energy collected', stats.energy_collected),
+            ('建設耗用零件', 'Build cost (parts)', stats.construction_parts),
+            ('建設耗用能量', 'Build cost (energy)', stats.construction_energy),
+        )
+        for row, (zh, en, value) in enumerate(rows):
+            y = top + 78 + row * 39
+            draw_resource_icon(self.canvas, 731, y, energy=row % 2 == 1)
+            self.label(751, y, zh, en, 15, TEXT, english_size=14)
+            self.text(957, y, f'{value:,}', 16, TEXT, 'e')
+        self.canvas.rect(721, top + 222, 236, 2, FRAME_INSET)
+        self.label(721, top + 248, '禮堂維修次數', 'Auditorium repairs', 15, GREEN)
+        self.text(957, top + 248, f'{stats.repairs:,}', 16, GREEN, 'e')
+
     def draw_result(self, victory, offset=0):
         game = self.game
         endless_mode = game.mode == 'endless'
-        self.overlay(307, 213 + offset, 538, 344 if endless_mode else 294)
+        self.overlay(146, 86 + offset, 860, 548)
         if victory:
-            self.label(576, 271 + offset, '防守成功', 'Auditorium secured', 35, GREEN, 'center')
-            self.label(576, 321 + offset, '成功擊敗最終 Boss 並守住大禮堂。', 'The final boss is defeated; the auditorium is safe.', 17, MUTED, 'center')
+            self.label(576, 125 + offset, '防守成功', 'Auditorium secured', 32, GREEN, 'center')
+            reason = ('成功擊敗最終 Boss 並守住大禮堂。', 'The final boss is defeated. The auditorium is safe.')
         else:
-            self.label(576, 271 + offset, '防守失敗...', 'Defense failed...', 35, RED, 'center')
-            self.label(576, 321 + offset, *game.loss_reason, 17, MUTED, 'center')
-        if game.mode == 'endless':
-            self.label(576, 351 + offset, f'已守住 {game.endless_cleared} 波',
-                       f'Waves cleared: {game.endless_cleared}', 17, GOLD, 'center')
-        elapsed = int(game.elapsed)
-        stats_y = (384 if endless_mode else 372) + offset
-        self.label(576, stats_y, f'擊倒 {game.kills} 隻    戰鬥時間 {elapsed // 60}:{elapsed % 60:02d}',
-                   f'{game.kills} defeated    Combat time {elapsed // 60}:{elapsed % 60:02d}', 17, TEXT, 'center')
+            self.label(576, 125 + offset, '防守失敗', 'Defense failed', 32, RED, 'center')
+            reason = game.loss_reason
+        self.label(576, 159 + offset, *reason, 16, MUTED, 'center')
+
+        waves = game.endless_cleared if endless_mode else game.wave + int(victory)
+        minutes, seconds = divmod(int(game.elapsed), 60)
+        metrics = (
+            ('守住波數', 'Waves cleared', f'{waves:,}', GOLD),
+            ('戰鬥時間', 'Combat time', f'{minutes}:{seconds:02d}', BLUE),
+            ('擊殺總數', 'Total kills', f'{game.kills:,}', TEXT),
+            ('擊敗首領', 'Bosses defeated', f'{game.stats.bosses:,}', GREEN),
+        )
+        for index, (zh, en, value, color) in enumerate(metrics):
+            x = 276 + index * 200
+            if index:
+                self.canvas.rect(x - 100, 192 + offset, 2, 44, BORDER)
+            self.label(x, 199 + offset, zh, en, 15, MUTED, 'center')
+            self.text(x, 229 + offset, value, 23, color, 'center')
+
+        self.draw_damage_stats(261 + offset)
+        self.draw_resource_stats(261 + offset)
+        button_y = 563 + offset
         if endless_mode:
             if self.recorded_score_id is not None:
-                self.label(468, 438 + offset, '成績已登錄', 'Score recorded', 14, GREEN, 'center')
+                self.label(270, button_y + 23, '成績已登錄', 'Score recorded', 15, GREEN, 'center')
             elif self.can_record_score and not victory:
-                self.button(368, 417 + offset, 200, 40, ('登錄成績', 'Record score'),
+                self.button(174, button_y, 192, 46, ('登錄成績', 'Record score'),
                             self.open_score_entry, GREEN)
             elif game.used_developer_tools:
-                self.label(468, 438 + offset, '練習局', 'Practice run', 15, MUTED, 'center')
-            self.button(584, 417 + offset, 200, 40, ('排行榜', 'Leaderboard'),
+                self.label(270, button_y + 23, '練習局', 'Practice run', 15, MUTED, 'center')
+            self.button(378, button_y, 192, 46, ('排行榜', 'Leaderboard'),
                         self.open_leaderboard, GOLD)
-        button_y = (475 if endless_mode else 425) + offset
-        self.button(368, button_y, 200, 46, ('R  再玩一局', 'R  Play again'),
+        x = 582 if endless_mode else 378
+        self.button(x, button_y, 192, 46, ('R  再玩一局', 'R  Play again'),
                     self.restart, BLUE, True)
-        self.button(584, button_y, 200, 46, ('主畫面', 'Main screen'), self.title)
+        self.button(x + 204, button_y, 192, 46, ('主畫面', 'Main screen'), self.title)
 
     def draw_score_entry(self):
         self.overlay(331, 218, 490, 293)
