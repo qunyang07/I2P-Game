@@ -8,6 +8,7 @@ import pygame
 
 from i2p_game.canvas import PygameCanvas
 from i2p_game.config import BOSS_KIND, ENEMY_KINDS, FIELD, FIELD2_START_WAVE, SHARK_BOSS_KIND
+from i2p_game.endless_view import Camera, WorldCanvas
 from i2p_game.models import AttackPose, Enemy
 from i2p_game.interface import Interface
 from i2p_game.scene_fx import (
@@ -21,6 +22,24 @@ class SceneTests(unittest.TestCase):
         self.ui.start()
         self.game = self.ui.game
         self.game.spawn_wait = 100
+
+    def test_zoomed_slot_number_is_drawn_before_overlapping_entities(self):
+        world_camera = Camera((0, 0, 160, 100), (0, 0, 160, 100))
+        zoom_camera = Camera((0, 0, 80, 50), (0, 0, 160, 100))
+        renderer = Mock(chinese=True)
+        renderer.sprite.return_value = 20
+        display = Mock()
+        draw = WorldCanvas(renderer, world_camera, text_camera=zoom_camera, text_canvas=display)
+        self.ui.canvas = draw
+        self.ui.battle_camera = zoom_camera
+
+        self.ui.draw_slot_number(40, 30, '12', 17, '#ffffff')
+        draw.sprite('bear', 40, 40)
+        draw.draw_screen_overlays()
+
+        self.assertEqual([call[0] for call in renderer.method_calls], ['text', 'sprite'])
+        self.assertEqual(renderer.text.call_args.args[3] * zoom_camera.scale, 12)
+        display.draw_zoomed_slot_number.assert_not_called()
 
     def test_walking_enemies_hop_without_changing_positions_or_attack_poses(self):
         for index, kind in enumerate(ENEMY_KINDS):

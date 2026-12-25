@@ -143,11 +143,6 @@ def _damage_glyph(font, value, color):
     return font.render(value, False, color)
 
 
-@lru_cache(maxsize=128)
-def _actor_mask(pygame, sprite):
-    return pygame.mask.from_surface(sprite, 0)
-
-
 @lru_cache(maxsize=64)
 def _hit_sprite(pygame, art, flash):
     """Mix the current animation frame towards white, preserving its alpha."""
@@ -226,8 +221,6 @@ class PygameCanvas:
         self.scale = RENDER_SCALE * self.display_scale()
         self.screen = self._new_render_surface()
         self.world_surface = None
-        self.slot_occluders = None
-        self.zoom_slot_coverage = None
         self.zoom_samples = None
         self.world_renderer = None
         self.zoom_renderer = None
@@ -364,14 +357,12 @@ class PygameCanvas:
         source_size = tuple(int(length * renderer.scale) for length in render_size)
         source = self.world_surface.subsurface((0, 0, *source_size))
         renderer.screen = source
-        renderer.slot_occluders = []
         try:
             yield renderer
         finally:
             renderer.screen = None
         visible_size = tuple(int(length * renderer.scale) for length in view_size)
-        self._present_zoomed_world(source, visible_size, screen_bounds, renderer.slot_occluders)
-        renderer.slot_occluders = None
+        self._present_zoomed_world(source, visible_size, screen_bounds)
 
     def _zoom_view_pixels(self, bounds):
         left, top, width, height = bounds
@@ -391,7 +382,7 @@ class PygameCanvas:
         finally:
             self.screen.set_clip(previous)
 
-    def _present_zoomed_world(self, source, visible_size, bounds, slot_occluders=()):
+    def _present_zoomed_world(self, source, visible_size, bounds):
         """Blend equal-sized samples, using the extra render margin for the second sample."""
         x, y, width, height = self._zoom_view_pixels(bounds)
         size = width, height
@@ -402,23 +393,6 @@ class PygameCanvas:
         first, second = (sample.subsurface((0, 0, *size)) for sample in self.zoom_samples)
         dx = int(source.get_width() > visible_size[0])
         dy = int(source.get_height() > visible_size[1])
-        self.zoom_slot_coverage = None
-        if slot_occluders:
-            source_width, source_height = visible_size
-            coverage = []
-            sprites = []
-            for sprite, (sx, sy), owner in slot_occluders:
-                left = (sx - dx) * width // source_width
-                top = (sy - dy) * height // source_height
-                right = -(-(sx + sprite.get_width()) * width // source_width)
-                bottom = -(-(sy + sprite.get_height()) * height // source_height)
-                rect = self.pg.Rect(x + left, y + top, right - left, bottom - top)
-                rect = rect.clip((x, y, width, height))
-                if rect:
-                    coverage.append(rect)
-                    sprites.append((sprite, (sx, sy), owner))
-            if coverage:
-                self.zoom_slot_coverage = coverage, sprites, (x, y), size, visible_size, (dx, dy)
         self.pg.transform.scale(source.subsurface((0, 0, *visible_size)), size, first)
         if dx or dy:
             self.pg.transform.scale(source.subsurface((dx, dy, *visible_size)), size, second)
@@ -427,43 +401,6 @@ class PygameCanvas:
         target_size = tuple(length * RENDER_SCALE for length in size)
         target = self.screen.subsurface((x * RENDER_SCALE, y * RENDER_SCALE, *target_size))
         self.pg.transform.scale(first, target_size, target)
-
-    def draw_zoomed_slot_number(self, x, y, value, size, color, owner=None):
-        """Draw a screen-resolution number without painting over a world sprite."""
-        if self.zoom_slot_coverage is None:
-            self.text(x, y, value, size, color, 'center')
-            return
-        coverage, sprites, (left, top), (w, h), (sw, sh), (dx, dy) = self.zoom_slot_coverage
-        scale = self.display_scale()
-        digit_rect = self.pg.Rect(0, 0, round((len(value) + 1) * size * scale),
-                                  round((size + 4) * scale))
-        digit_rect.center = round(x * scale), round(y * scale)
-        matches = digit_rect.collidelistall(coverage)
-        if owner is not None:
-            matches = [index for index in matches if sprites[index][2] != owner]
-        if not matches:
-            self.text(x, y, value, size, color, 'center')
-            return
-        overlap = digit_rect.clip(coverage[matches[0]].unionall([coverage[i] for i in matches[1:]]))
-        source_x = (overlap.left - left) * sw // w
-        source_y = (overlap.top - top) * sh // h
-        source_right = (overlap.right - 1 - left) * sw // w + dx + 1
-        source_bottom = (overlap.bottom - 1 - top) * sh // h + dy + 1
-        mask = self.pg.Mask((source_right - source_x, source_bottom - source_y))
-        for index in matches:
-            sprite, (sx, sy), _ = sprites[index]
-            mask.draw(_actor_mask(self.pg, sprite), (sx - source_x, sy - source_y))
-        original = self.screen.subsurface(tuple(n * RENDER_SCALE for n in overlap)).copy()
-        self.text(x, y, value, size, color, 'center')
-        for py in range(overlap.top, overlap.bottom):
-            row = (py - top) * sh // h - source_y
-            for px in range(overlap.left, overlap.right):
-                col = (px - left) * sw // w - source_x
-                if mask.get_at((col, row)) or mask.get_at((col + dx, row + dy)):
-                    dest = px * RENDER_SCALE, py * RENDER_SCALE
-                    crop = ((px - overlap.left) * RENDER_SCALE, (py - overlap.top) * RENDER_SCALE,
-                            RENDER_SCALE, RENDER_SCALE)
-                    self.screen.blit(original, dest, crop)
 
     def draw_aligned_health_bar(self, x, y, width, height, zoom, fraction, color,
                                 border=0, *, palette=None, segments=0):
@@ -699,7 +636,7 @@ class PygameCanvas:
             (int(x * self.scale), int(y * self.scale)),
         )
 
-    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False, flash=0):
+    def sprite(self, name, x, foot_y, *, facing_right=False, flash=0):
         art = self.art[name]
         if facing_right:
             if name not in self.flipped_sprite_art:
@@ -708,7 +645,7 @@ class PygameCanvas:
         width, height = art.get_size()
         top = foot_y - height / self.scale
         position = int((x - width / self.scale / 2) * self.scale), int(top * self.scale)
-        self._blit_actor(art, position, slot_owner, flash=flash)
+        self._blit_actor(art, position, flash=flash)
         return foot_y - self.art_content_heights[name]
 
     def elite_sprite(self, name, x, foot_y, color, *, flash=0):
@@ -725,25 +662,10 @@ class PygameCanvas:
         position = int(x * self.scale - size[0] / 2), int(foot_y * self.scale - size[1])
         self.screen.blit(ghost, position)
 
-    def _blit_actor(self, sprite, position, owner=None, *, flash=0):
+    def _blit_actor(self, sprite, position, *, flash=0):
         if flash:
             sprite = _hit_sprite(self.pg, sprite, flash)
         self.screen.blit(sprite, position)
-        if self.slot_occluders is not None:
-            self.slot_occluders.append((sprite, position, owner))
-
-    def draw_occluding_rects(self, x, y, runs):
-        scale = self.scale
-        rects = []
-        for dx, dy, width, height, color in runs:
-            left, top = int((x + dx) * scale), int((y + dy) * scale)
-            right, bottom = int((x + dx + width) * scale), int((y + dy + height) * scale)
-            rects.append((self.pg.Rect(left, top, right - left, bottom - top), color))
-        bounds = rects[0][0].unionall([rect for rect, _ in rects[1:]])
-        art = self.pg.Surface(bounds.size, self.pg.SRCALPHA)
-        for rect, color in rects:
-            art.fill(color, rect.move(-bounds.left, -bounds.top))
-        self._blit_actor(art, bounds.topleft)
 
     def defender_sprite_frame(self, x, foot_y, frame, facing_right, *, melee=False):
         name = 'defender_melee' if melee else 'defender'
@@ -999,23 +921,11 @@ class PygameCanvas:
             self.screen, color, start, end, max(1, round(width * self.scale))
         )
 
-    def polygon(self, points, color, outline=None, *, occludes_numbers=False):
+    def polygon(self, points, color, outline=None):
         points = [(int(x * self.scale), int(y * self.scale)) for x, y in points]
-        if occludes_numbers and self.slot_occluders is not None:
-            left, top = min(x for x, _ in points), min(y for _, y in points)
-            width = max(x for x, _ in points) - left + 1
-            height = max(y for _, y in points) - top + 1
-            target = self.pg.Surface((width, height), self.pg.SRCALPHA)
-            points = [(x - left, y - top) for x, y in points]
-        else:
-            target = self.screen
-        self.pg.draw.polygon(target, color, points)
+        self.pg.draw.polygon(self.screen, color, points)
         if outline:
-            self.pg.draw.polygon(
-                target, outline, points, max(1, round(self.scale))
-            )
-        if target is not self.screen:
-            self._blit_actor(target, (left, top))
+            self.pg.draw.polygon(self.screen, outline, points, max(1, round(self.scale)))
 
     def text(self, x, y, value, size, color, anchor, latin_scale=1.0, *, regular_digits=False):
         if not regular_digits and re.search(r'\d', value):
@@ -1400,7 +1310,7 @@ class TkCanvas:
             art = self._hit_photo(art, flash)
         self.canvas.create_image(x, y, image=art, anchor='nw')
 
-    def sprite(self, name, x, foot_y, *, slot_owner=None, facing_right=False, flash=0):
+    def sprite(self, name, x, foot_y, *, facing_right=False, flash=0):
         art = self.art[name]
         if facing_right:
             if name not in self.flipped_sprite_art:
@@ -1613,7 +1523,7 @@ class TkCanvas:
     def line(self, start, end, color, width=1):
         self.canvas.create_line(*start, *end, fill=color, width=width)
 
-    def polygon(self, points, color, outline=None, *, occludes_numbers=False):
+    def polygon(self, points, color, outline=None):
         coords = [coord for point in points for coord in point]
         self.canvas.create_polygon(*coords, fill=color, outline=outline or '')
 

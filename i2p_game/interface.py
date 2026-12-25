@@ -91,7 +91,6 @@ class Interface:
         self.training = False
         self.window_focused = True
         self.menu_state = None
-        self.slot_numbers = []
         self.canvas = canvas
         self.combat_fx = CombatEffects(canvas)
         self.scene = SceneEffects()
@@ -1552,7 +1551,6 @@ class Interface:
                 self.combat_fx.draw(effect)
         if self.defender_visible():
             draw.circle(game.player_x, game.player_y, PLAYER_RADIUS, '#224e68', outline=BLUE, width=2)
-        self.draw_slot_numbers()
         if (isinstance(draw, WorldCanvas) and draw.text_camera is not None
                 and game.phase not in ('loss', 'score_entry')):
             self.draw_damage_numbers(camera)
@@ -1619,7 +1617,7 @@ class Interface:
         draw_resource_icon(self.canvas, tooltip_x + 96, cost_y, energy=True)
         self.text(tooltip_x + 108, cost_y, str(energy), 14, PURPLE)
 
-    def draw_slot_number(self, x, y, value, size, color, owner=None):
+    def draw_slot_number(self, x, y, value, size, color):
         camera = self.battle_camera
         if camera is not None:
             zoomed = camera.scale < 1
@@ -1628,20 +1626,12 @@ class Interface:
             half_height = (font_size / 2 + 2) / camera.scale
             if not camera.intersects_box(x - half_width, y - half_height, 2 * half_width, 2 * half_height):
                 return
-            size = font_size
-        if owner is not None and (camera is None or camera.scale == 1):
-            self.text(x, y, value, size, color, 'center')
-            return
-        self.slot_numbers.append((x, y, value, size, color, owner))
-
-    def draw_slot_numbers(self):
+            size = font_size / camera.scale
         draw = self.canvas
-        for x, y, value, size, color, owner in self.slot_numbers:
-            if isinstance(draw, WorldCanvas):
-                draw.slot_number(x, y, value, size, color, owner)
-            else:
-                draw.text(x, y, value, size, color, 'center')
-        self.slot_numbers.clear()
+        if isinstance(draw, WorldCanvas):
+            draw.canvas.text(*draw.screen_point(x, y), value, size, color, 'center')
+        else:
+            draw.text(x, y, value, size, color, 'center')
 
     @staticmethod
     def tower_artwork(tower):
@@ -1652,8 +1642,7 @@ class Interface:
         draw = self.canvas
         defense = DEFENSES[tower.kind]
         pose_x, pose_y = posed_position(x, y, tower.attack_pose)
-        owner = id(tower)
-        draw.sprite(self.tower_artwork(tower), pose_x, pose_y + 22, slot_owner=owner)
+        draw.sprite(self.tower_artwork(tower), pose_x, pose_y + 22)
         level = str(tower.upgrade_level)
         # Keep the level badge clear of the wall's printed banner and seal.
         label_x, label_y = (x + 28, y - 26) if defense.mode == 'wall' else (x + 17, y - 17)
@@ -1663,7 +1652,7 @@ class Interface:
             badge_height = max(16, 14 / self.battle_camera.scale)
         self.pixel_frame((label_x - badge_width / 2, label_y - badge_height / 2,
                           badge_width, badge_height), FRAME_INSET, defense.color, step=2, rim=1)
-        self.draw_slot_number(label_x, label_y, level, 10, TEXT, owner)
+        self.draw_slot_number(label_x, label_y, level, 10, TEXT)
         if tower.locked:
             draw.circle(x, y, 30, '#141b20', outline=RED, width=3)
             self.text(x, y, 'X', 21, RED, 'center')
@@ -1715,7 +1704,7 @@ class Interface:
             if drop.snack:
                 draw.sprite('snack', x, y + 11)
             else:
-                draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15, occludes_numbers=True)
+                draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15)
         if game.phase == 'prepare':
             index = self.prepare_focused_pad
             tower = game.towers[index]
@@ -1731,7 +1720,6 @@ class Interface:
                 if reach > 0:
                     draw.range_indicator(x, y, reach, '#ffffff')
                 self.draw_tower(x, y, tower)
-        self.draw_slot_numbers()
         if game.shifting:
             self.scene.draw_shift(draw, game, BOSS_FOOT_OFFSET)
         elif game.phase == 'combat':
@@ -1980,7 +1968,6 @@ class Interface:
     def draw_battlefield(self):
         draw, game = self.canvas, self.game
         self.battle_camera = None
-        self.slot_numbers.clear()
         if game.mode == 'endless':
             camera = self.endless_camera()
             self.battle_camera = camera

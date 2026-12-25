@@ -69,13 +69,6 @@ class WorldCanvas:
     def rect(self, x, y, *args, **style):
         self.canvas.rect(*self.screen_point(x, y), *args, **style)
 
-    def draw_occluding_rects(self, x, y, runs):
-        if self.text_camera is not None:
-            self.canvas.draw_occluding_rects(*self.screen_point(x, y), runs)
-        else:
-            for left, top, width, height, color in runs:
-                self.rect(x + left, y + top, width, height, color)
-
     def circle(self, x, y, *args, **style):
         self.canvas.circle(*self.screen_point(x, y), *args, **style)
 
@@ -102,14 +95,6 @@ class WorldCanvas:
             zoom = self.text_camera.scale
             size = max(10, round(size * zoom)) / zoom
         self.canvas.damage_text(*self.screen_point(x, y), value, size, color, outline)
-
-    def slot_number(self, x, y, value, size, color, owner=None):
-        if self.text_camera is None:
-            self.canvas.text(*self.screen_point(x, y), value, size, color, 'center')
-        else:
-            position = self.text_camera.to_screen(x, y)
-            args = (*position, value, size, color, owner)
-            self.pending_overlays.append((self.text_canvas.draw_zoomed_slot_number, args))
 
     def _world_text(self, draw, x, y, value, size, *style):
         if self.text_camera is None:
@@ -150,7 +135,7 @@ class WorldCanvas:
         self.canvas.ghost_sprite(name, *self.screen_point(x, foot_y), zoom)
 
     def defender_sprite(self, x, foot_y, frame, facing_right, *, melee=False, ghost=False):
-        # Only the real defender is lifted above the slot numbers.
+        # Keep the real defender sharp when rendering the zoomed view.
         if self.text_camera is not None and not ghost:
             art, (px, py), top = self.canvas.defender_sprite_frame(
                 *self.screen_point(x, foot_y), frame, facing_right, melee=melee

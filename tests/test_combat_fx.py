@@ -16,7 +16,6 @@ class ProjectileTests(unittest.TestCase):
                 CombatEffects(canvas).projectile(shot)
                 canvas.polygon.assert_called_once()
                 rim = canvas.polygon.call_args.args[0]
-                self.assertTrue(canvas.polygon.call_args.kwargs['occludes_numbers'])
                 for x, y in rim:
                     self.assertAlmostEqual((x - 100)**2 + (y - 150)**2, radius**2)
 

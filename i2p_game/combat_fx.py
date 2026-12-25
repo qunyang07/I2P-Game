@@ -106,13 +106,13 @@ class CombatEffects:
     def __init__(self, canvas):
         self.canvas = canvas
 
-    def diamond(self, point, direction, length, width, color, outline=None, *, occludes_numbers=False):
+    def diamond(self, point, direction, length, width, color, outline=None):
         self.canvas.polygon((
             shift(point, direction, length),
             shift(point, direction, 0, width),
             shift(point, direction, -length),
             shift(point, direction, 0, -width),
-        ), color, outline=outline, occludes_numbers=occludes_numbers)
+        ), color, outline=outline)
 
     def sparks(self, point, progress, palette, reach, count=7, turn=0.0):
         dark, mid, light = palette
@@ -392,7 +392,7 @@ class CombatEffects:
                     self.canvas.rect(px - size/2, py - size/2, size, size, mid)
         # Register the complete silhouette for the tower-slot label occlusion pass.
         rim = [(x + radius * dx, y + radius * dy) for dx, dy in BOLT_RIM]
-        self.canvas.polygon(rim, dark, occludes_numbers=True)
+        self.canvas.polygon(rim, dark)
         self.canvas.circle(x, y, radius - max(1, round(radius * 0.1)), '#247dc8')
         self.canvas.circle(x, y - radius * 0.09, radius * 0.76, mid)
         self.canvas.circle(x, y, radius * 0.53, '#99f3ff')
@@ -420,7 +420,7 @@ class CombatEffects:
         if projectile.artwork:
             self.canvas.sprite(projectile.artwork, projectile.x, projectile.y + 10)
         else:
-            self.diamond(point, aim, 9, 7, mid, outline=dark, occludes_numbers=True)
+            self.diamond(point, aim, 9, 7, mid, outline=dark)
             self.diamond(shift(point, aim, 2), aim, 6, 4, light)
 
     def dash(self, point, target, remaining):

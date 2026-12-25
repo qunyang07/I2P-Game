@@ -44,7 +44,7 @@ def draw_orbit_egg(canvas, x, y, angle, dormant=False):
     rim = '#95adb9' if dormant else GOLD
     canvas.polygon([(x-4, y-13), (x+4, y-13), (x+10, y-6), (x+11, y+5),
                     (x+6, y+11), (x-6, y+11), (x-11, y+5), (x-10, y-6)],
-                   '#253648' if dormant else INK, outline=rim, occludes_numbers=True)
+                   '#253648' if dormant else INK, outline=rim)
     canvas.sprite('egg', x, y + 10)
     if not dormant:
         canvas.rect(x-6, y-10, 5, 2, HOT)
