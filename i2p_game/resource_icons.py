@@ -68,6 +68,26 @@ def _icon_runs(energy, scale):
 
 
 def draw_resource_icon(canvas, x, y, *, energy, scale=1.0):
+    if hasattr(type(canvas), 'draw_resource_icon'):
+        canvas.draw_resource_icon(x, y, energy=energy, scale=scale)
+        return
     runs = _icon_runs(energy, scale)
     for left, top, width, height, color in runs:
         canvas.rect(x + left, y + top, width, height, color)
+
+
+@lru_cache(maxsize=64)
+def resource_sprite(pygame, energy, scale, render_scale):
+    """Rasterize the same pixel artwork once for each icon and render size."""
+    runs = _icon_runs(energy, scale)
+    left = min(round(x * render_scale) for x, _, _, _, _ in runs)
+    top = min(round(y * render_scale) for _, y, _, _, _ in runs)
+    right = max(round((x + w) * render_scale) for x, _, w, _, _ in runs)
+    bottom = max(round((y + h) * render_scale) for _, y, _, h, _ in runs)
+    sprite = pygame.Surface((right - left, bottom - top), pygame.SRCALPHA)
+    for x, y, width, height, color in runs:
+        px, py = round(x * render_scale), round(y * render_scale)
+        w = round((x + width) * render_scale) - px
+        h = round((y + height) * render_scale) - py
+        sprite.fill(color, (px - left, py - top, w, h))
+    return sprite, left, top

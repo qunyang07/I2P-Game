@@ -145,7 +145,7 @@ def use_crystal_pointer(ui):
 
 
 def make_crystal_arrow(pygame):
-    """Return a premultiplied cursor. The top left tip is the hotspot."""
+    """Return a cursor with straight alpha and its tip at the top left."""
     art = pygame.Surface((96, 160), pygame.SRCALPHA)
     art.fill((0, 0, 0, 0))
 
@@ -175,8 +175,16 @@ def make_crystal_arrow(pygame):
     facet('#92ffff', (27, 68), (59, 96), (41, 92))
     facet('#009bdc', (25, 109), (43, 102), (49, 118))
     facet('#f1ffff', (37, 85), (43, 93), (56, 97), (42, 97), (32, 104), (39, 95))
-    # Only opaque facets over transparent black: averaging gives premultiplied edges.
-    return pygame.transform.smoothscale(art, (24, 40))
+    arrow = pygame.transform.smoothscale(art, (24, 40))
+    # SDL color cursors expect straight alpha. Scaling opaque art over transparent
+    # black averages the RGB values along with alpha, so undo that at the edges.
+    for y in range(arrow.get_height()):
+        for x in range(arrow.get_width()):
+            r, g, b, alpha = arrow.get_at((x, y))
+            if 0 < alpha < 255:
+                channels = tuple(min(255, round(channel * 255 / alpha)) for channel in (r, g, b))
+                arrow.set_at((x, y), (*channels, alpha))
+    return arrow
 
 
 def make_sniper_reticle(pygame, color):
@@ -219,8 +227,17 @@ def run_pygame(pygame, *, chinese=True):
         pygame.key.stop_text_input()
         text_input_rect = None
         window_focused = True
-        arrow = make_crystal_arrow(pygame)
-        reticles = {color: make_sniper_reticle(pygame, color) for color in ('#101010', '#e51c2c')}
+        cursors = {
+            'system': pygame.cursors.Cursor(pygame.SYSTEM_CURSOR_ARROW),
+            'crystal': pygame.cursors.Cursor((0, 0), make_crystal_arrow(pygame)),
+        }
+        for color in ('#101010', '#e51c2c'):
+            reticle = make_sniper_reticle(pygame, color)
+            art = pygame.Surface(reticle.get_size(), pygame.SRCALPHA)
+            art.blit(reticle, (0, 0))
+            cursors[color] = pygame.cursors.Cursor(art.get_rect().center, art)
+        current_cursor = None
+        pygame.mouse.set_visible(True)
         interface.draw()
         interface.canvas.present()
         pygame.display.flip()
@@ -279,7 +296,6 @@ def run_pygame(pygame, *, chinese=True):
                     scale = interface.canvas.display_scale()
                     interface.release_pointer(event.pos[0] / scale, event.pos[1] / scale)
                 elif event.type == pygame.WINDOWFOCUSLOST:
-                    pygame.mouse.set_visible(True)
                     window_focused = False
                     interface.focus_lost()
                     for key in windows_keys:
@@ -331,19 +347,24 @@ def run_pygame(pygame, *, chinese=True):
             movement_keys.update(current_windows_keys & {'w', 'a', 's', 'd'})
             interface.tick(dt, movement_keys)
             hovered = window_focused and pygame.mouse.get_focused()
-            draw_arrow = hovered and use_crystal_pointer(interface)
-            draw_reticle = hovered and not draw_arrow and interface.endless_aim(*interface.pointer) is not None
-            show_pointer = not (draw_arrow or draw_reticle)
+            cursor = 'system'
+            if hovered:
+                if use_crystal_pointer(interface):
+                    cursor = 'crystal'
+                elif interface.endless_aim(*interface.pointer) is not None:
+                    cursor = interface.crosshair_color
+            if cursor != current_cursor:
+                try:
+                    pygame.mouse.set_cursor(cursors[cursor])
+                except pygame.error:
+                    # Some SDL drivers (including headless) only support the default cursor.
+                    try:
+                        pygame.mouse.set_cursor(cursors['system'])
+                    except pygame.error:
+                        pass
+                current_cursor = cursor
             interface.draw()
             interface.canvas.present()
-            # SDL can restore cursor visibility during a window or display transition.
-            # Refresh it just before drawing the software cursor.
-            pygame.mouse.set_visible(show_pointer)
-            if draw_arrow:
-                screen.blit(arrow, (mouse_x, mouse_y), special_flags=pygame.BLEND_PREMULTIPLIED)
-            elif draw_reticle:
-                reticle = reticles[interface.crosshair_color]
-                screen.blit(reticle, reticle.get_rect(center=(mouse_x, mouse_y)))
             pygame.display.flip()
     finally:
         pygame.quit()

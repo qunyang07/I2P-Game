@@ -16,6 +16,9 @@ class RunStats:
     construction_parts: int = 0
     construction_energy: int = 0
     repairs: int = 0
+    player_damage_taken: int = 0
+    tower_damage_taken: int = 0
+    auditorium_damage_taken: int = 0
 
 
 @dataclass

@@ -1049,6 +1049,7 @@ class Game:
         damage = min(self.player_hp, damage)
         self.show_damage_number(*point, damage, '#ff2020')
         self.player_hp -= damage
+        self.stats.player_damage_taken += damage
         if self.player_hp == 0 and 'revive' in relics.owned and 'revive' not in relics.spent:
             relics.spent.add('revive')
             relics.revive_guard = 3.0
@@ -1323,15 +1324,19 @@ class Game:
             self.relics.spent.add('oath')
             self.relics.hall_guard = 5.0
             self.add_attack_effect('revive', self.base, duration=0.85)
-        self.show_damage_number(*self.base, min(self.base_hp, damage), '#ff2020')
-        self.base_hp = max(0, self.base_hp - damage)
+        damage = min(self.base_hp, damage)
+        self.show_damage_number(*self.base, damage, '#ff2020')
+        self.base_hp -= damage
+        self.stats.auditorium_damage_taken += damage
         self.add_attack_effect('structure_dust', source, impact, radius=36, duration=0.56)
 
     def damage_wall(self, index, damage, source):
         tower = self.towers[index]
         pad = self.pads[index]
-        self.show_damage_number(*pad, min(tower.hp, damage), '#ffaaa6')
-        tower.hp = max(0, tower.hp - damage)
+        damage = min(tower.hp, damage)
+        self.show_damage_number(*pad, damage, '#ffaaa6')
+        tower.hp -= damage
+        self.stats.tower_damage_taken += damage
         tower.attack_pose = self.pose_toward(pad, source, -5, 3)
         impact = self.contact_point(source, pad, 18)
         self.add_attack_effect('structure_dust', source, impact,

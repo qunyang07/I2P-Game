@@ -21,6 +21,7 @@ from .boss_walk import hip_row, leg_strips, motion
 from .config import HEIGHT, RENDER_SCALE, WIDTH
 from .endless_terrain import draw_terrain, foreground_mask
 from .endless_view import Camera, WorldCanvas
+from .resource_icons import resource_sprite
 from .signal_wave import signal_frame
 
 
@@ -765,6 +766,10 @@ class PygameCanvas:
         top = int(foot_y * self.scale - height)
         self._blit_actor(bodies[int(facing_right)], (left, top), flash=flash)
         self._blit_actor(art, (left + dx, top + dy), flash=flash)
+
+    def draw_resource_icon(self, x, y, *, energy, scale):
+        sprite, left, top = resource_sprite(self.pg, energy, round(scale, 3), self.scale)
+        self.screen.blit(sprite, (round(x * self.scale) + left, round(y * self.scale) + top))
 
     def rect(self, x, y, width, height, color, outline=None, line_width=1):
         scale = self.scale

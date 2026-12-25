@@ -67,6 +67,7 @@ class ModalRegressionTests(unittest.TestCase):
         ui.game.phase = 'pause'
         ui.before_pause = 'prepare'
         ui.prepare_defense_button_start = 2
+        ui.canvas.text_width.return_value = 50
         ui.button_surface = Mock()
         ui.draw_button_keycap = Mock(return_value=10)
         ui.draw_resource_cost = Mock()

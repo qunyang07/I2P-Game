@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 
+from .scoring import MAX_SCORE
 
 SCORE_NAME_LIMIT = 16
 LEADERBOARD_LIMIT = 10
@@ -16,6 +17,7 @@ class Score:
     name: str
     waves: int
     auditorium_hp: int
+    score: int | None = None
 
 
 class LeaderboardUnavailable(Exception):
@@ -39,32 +41,46 @@ class Leaderboard:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(path)) as database, database:
-                database.execute("""
+                database.execute(f"""
                     CREATE TABLE IF NOT EXISTS endless_scores (
                         id INTEGER PRIMARY KEY,
                         name TEXT NOT NULL,
                         waves INTEGER NOT NULL CHECK (waves >= 0),
-                        auditorium_hp INTEGER NOT NULL CHECK (auditorium_hp >= 0)
+                        auditorium_hp INTEGER NOT NULL CHECK (auditorium_hp >= 0),
+                        score INTEGER CHECK (typeof(score) = 'integer' AND score BETWEEN 0 AND {MAX_SCORE}
+                                             OR score IS NULL)
                     )
                 """)
+                if not self._has_score_column(database):
+                    database.execute('BEGIN IMMEDIATE')
+                    if not self._has_score_column(database):
+                        database.execute(f"""
+                            ALTER TABLE endless_scores ADD COLUMN score INTEGER
+                            CHECK (typeof(score) = 'integer' AND score BETWEEN 0 AND {MAX_SCORE}
+                                   OR score IS NULL)
+                        """)
                 yield database
         except (OSError, sqlite3.Error) as error:
             raise LeaderboardUnavailable from error
 
-    def add(self, name, waves, auditorium_hp):
+    @staticmethod
+    def _has_score_column(database):
+        return any(column[1] == 'score' for column in database.execute('PRAGMA table_info(endless_scores)'))
+
+    def add(self, name, waves, auditorium_hp, score=None):
         name = ''.join(character for character in name if character.isprintable())
         with self._database() as database:
             cursor = database.execute(
-                'INSERT INTO endless_scores (name, waves, auditorium_hp) VALUES (?, ?, ?)',
-                (name.strip()[:SCORE_NAME_LIMIT] or 'Player', waves, auditorium_hp),
+                'INSERT INTO endless_scores (name, waves, auditorium_hp, score) VALUES (?, ?, ?, ?)',
+                (name.strip()[:SCORE_NAME_LIMIT] or 'Player', waves, auditorium_hp, score),
             )
             return cursor.lastrowid
 
     def top(self):
         with self._database() as database:
             rows = database.execute("""
-                SELECT id, name, waves, auditorium_hp FROM endless_scores
-                ORDER BY waves DESC, auditorium_hp DESC, id ASC
+                SELECT id, name, waves, auditorium_hp, score FROM endless_scores
+                ORDER BY score DESC, waves DESC, auditorium_hp DESC, id ASC
                 LIMIT ?
             """, (LEADERBOARD_LIMIT,))
             return tuple(Score(*row) for row in rows)

@@ -5,9 +5,48 @@ from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT, BOSS_WAVE, DEFENSES, SH
 from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME, Game
 from i2p_game.interface import Interface
 from i2p_game.models import Drop, Enemy, Projectile, RunStats
+from i2p_game.scoring import MAX_SCORE, endless_score
 
 
 class RunStatsTests(unittest.TestCase):
+    def test_endless_score_rewards_progress_and_efficiency(self):
+        stats = RunStats(damage={'melee': 800, 'ranged': 1200, 'egg': 900}, bosses=2)
+        points = endless_score(10, 180, 70, stats)
+        self.assertIs(type(points), int)
+        self.assertEqual(endless_score(0, 0, 0, RunStats()), 0)
+        self.assertGreater(endless_score(11, 180, 70, stats), points)
+        self.assertGreater(endless_score(10, 120, 70, stats), points)
+        self.assertLess(endless_score(10, 200, 70, stats), points)
+        self.assertGreater(endless_score(10, 180, 71, stats), points)
+        for field in ('player_damage_taken', 'tower_damage_taken', 'auditorium_damage_taken'):
+            setattr(stats, field, 50)
+            self.assertLess(endless_score(10, 180, 70, stats), points)
+            setattr(stats, field, 0)
+        for source in ('ranged', 'egg'):
+            stats.damage[source] += 200
+            self.assertGreater(endless_score(10, 180, 70, stats), points)
+            stats.damage[source] -= 200
+        self.assertGreater(endless_score(10, 10_000, 70, stats), endless_score(10, 20_000, 70, stats))
+        self.assertEqual(endless_score(10_000, 0, 100_000, RunStats(
+            damage={'ranged': 10_000_000, 'egg': 10_000_000}, bosses=1000,
+        )), MAX_SCORE)
+
+    def test_damage_taken_counts_hp_removed_from_each_target(self):
+        game = Game()
+        game.reset(mode='endless')
+        game.parts = 100
+        game.build(1)
+        tower_hp = game.towers[0].hp
+        point = game.base
+        game.damage_wall(0, tower_hp + 50, point)
+        game.hurt_player(10)
+        game.hurt_player(10)  # Blocked by the hit cooldown.
+        game.base_hp = 4
+        game.damage_base(50, point, point)
+        self.assertEqual(game.stats.tower_damage_taken, tower_hp)
+        self.assertEqual(game.stats.player_damage_taken, 10)
+        self.assertEqual(game.stats.auditorium_damage_taken, 4)
+
     def test_practice_boss_preserves_scheduled_bosses_and_victory(self):
         for difficulty in ('normal', 'hard'):
             with self.subTest(difficulty=difficulty):

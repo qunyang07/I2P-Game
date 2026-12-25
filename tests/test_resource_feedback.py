@@ -3,14 +3,37 @@
 import unittest
 from unittest.mock import Mock
 
+import pygame
+
+from i2p_game.canvas import PygameCanvas
 from i2p_game.combat_fx import CombatEffects
 from i2p_game.config import DEFENSES, DROP_DESPAWN_AFTER, NAIMOUSE_KIND, SHARK_BOSS_KIND
 from i2p_game.endless_upgrades import PERK_LEVEL
 from i2p_game.game import Game, PICKUP_PULSE_DURATION
 from i2p_game.models import Drop, Enemy, Tower
+from i2p_game.resource_icons import draw_resource_icon
 
 
 class ResourceFeedbackTests(unittest.TestCase):
+    def test_cached_resource_icons_match_the_pixel_art(self):
+        canvas = PygameCanvas.__new__(PygameCanvas)
+        canvas.pg = pygame
+        canvas.scale = 2
+        fallback = Mock()
+        fallback.rect.side_effect = canvas.rect
+        for energy in (False, True):
+            for scale in (1.0, 1.15, 1.7):
+                with self.subTest(energy=energy, scale=scale):
+                    original = pygame.Surface((100, 100))
+                    original.fill('green')
+                    canvas.screen = original.copy()
+                    draw_resource_icon(fallback, 25, 25, energy=energy, scale=scale)
+                    expected = canvas.screen
+                    canvas.screen = original
+                    draw_resource_icon(canvas, 25, 25, energy=energy, scale=scale)
+                    self.assertEqual(pygame.image.tobytes(canvas.screen, 'RGB'),
+                                     pygame.image.tobytes(expected, 'RGB'))
+
     def test_debris_varies_by_art_and_does_not_reroll_when_redrawn(self):
         game = Game()
         game.enemies = [Enemy(kind, 300, 250, 0, 100) for kind in (0, SHARK_BOSS_KIND)]

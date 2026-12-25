@@ -34,6 +34,7 @@ from .game import BOSS_NOTICE_TIME, BOSS_SHIFT_TIME, BUILD_HINT_TIME, READY_TIME
 from .geometry import distance, inside
 from .leaderboard import SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable
 from .resource_icons import draw_resource_icon
+from .scoring import endless_score
 from .scene_fx import LOSS_END, LOSS_SCENE, SceneEffects, enemy_hop, night_field, result_offset
 from .shark_attacks import SHARK_ATTACK_NAMES, SharkDash
 from .shark_fx import draw_shark_attack
@@ -322,11 +323,11 @@ class Interface:
                    text_size, TEXT, 'center')
         return width
 
-    def draw_key_hint(self, x, y, chinese, english, size, color):
+    def draw_key_hint(self, x, y, chinese, english, size, color, *, compact=False):
         """Draw bracketed key names as inline keycaps."""
         for index, part in enumerate(split(r'\[([^\[\]]+)\]', self.word(chinese, english))):
             if index % 2:
-                x += self.draw_button_keycap(x + 2, y - 12, 24, part) + 4
+                x += self.draw_button_keycap(x + 2, y - 12, 24, part, compact=compact) + 4
             elif part:
                 self.text(x, y, part, size, color)
                 x += self.canvas.text_width(part, size)
@@ -842,13 +843,19 @@ class Interface:
             elif key == 'enter' and not self.score_ime_committed:
                 self.activate_focused_button()
 
+    def run_score(self):
+        game = self.game
+        return endless_score(game.endless_cleared, game.elapsed, game.kills, game.stats)
+
     def save_score(self):
         if self.score_input_bounds is None or not self.can_record_score or self.score_composition:
             return
         game = self.game
         name = self.score_name.strip() or self.word('玩家', 'Player')
         try:
-            self.recorded_score_id = self.leaderboard.add(name, game.endless_cleared, game.base_hp)
+            self.recorded_score_id = self.leaderboard.add(
+                name, game.endless_cleared, game.base_hp, score=self.run_score(),
+            )
         except LeaderboardUnavailable:
             self.score_save_error = True
             return
@@ -2397,9 +2404,9 @@ class Interface:
         percent = min(100, round(100 * game.xp / game.next_xp))
         self.label(868, 199, f'等級 {game.level}　經驗 {percent}%',
                    f'Level {game.level}　XP {percent}%', 13, GREEN)
-        instructions = ('←→ 選建造點　↑↓ 選設施　拖曳或滾輪',
-                        '←→ pad   ↑↓ defense   drag / scroll')
-        self.label(868, 216, *instructions, 11, MUTED)
+        self.draw_key_hint(868, 216, '[←][→] 選建造點　[↑][↓] 選設施　拖曳或滾輪',
+                           '[←][→] Pad   [↑][↓] Defense   Drag / scroll',
+                           11, MUTED, compact=True)
         pad_index = self.prepare_focused_pad
         tower = game.towers[pad_index]
         pad_status = self.word('空地', 'Empty') if tower is None else self.word(*DEFENSES[tower.kind].name)
@@ -3170,6 +3177,10 @@ class Interface:
             reason = game.loss_reason
         self.label(576, 159 + offset, *reason, 16, MUTED, 'center')
 
+        if endless_mode:
+            score = self.run_score()
+            self.label(977, 125 + offset, f'分數 {score:,}', f'Score {score:,}', 17, GOLD, 'e')
+
         waves = game.endless_cleared if endless_mode else game.standard_cleared
         minutes, seconds = divmod(int(game.elapsed), 60)
         metrics = (
@@ -3206,8 +3217,9 @@ class Interface:
     def draw_score_entry(self):
         self.overlay(331, 218, 490, 293)
         self.label(576, 258, '登錄無限模式成績', 'Record Endless score', 24, GOLD, 'center')
-        self.label(576, 296, f'守住 {self.game.endless_cleared} 波',
-                   f'Waves cleared: {self.game.endless_cleared}', 16, TEXT, 'center')
+        waves, score = self.game.endless_cleared, self.run_score()
+        self.label(576, 296, f'守住 {waves} 波 · 分數 {score:,}',
+                   f'Waves cleared {waves} · Score {score:,}', 16, TEXT, 'center')
         self.pixel_frame(SCORE_NAME_BOUNDS, FRAME_INSET, BLUE, step=4)
         ink, x, y = self.canvas, 396, 344
         ink.text(x, y, self.score_name, 18, TEXT, 'w', regular_digits=True)
@@ -3226,26 +3238,27 @@ class Interface:
         self.button(590, 430, 180, 42, ('儲存成績', 'Save score'), self.save_score, GREEN, True)
 
     def draw_leaderboard(self):
-        self.overlay(224, 86, 704, 548)
+        self.overlay(171, 86, 810, 548)
         self.label(576, 128, '無限模式排行榜', 'Endless leaderboard', 30, GOLD, 'center')
-        self.label(576, 166, '依守住波次、禮堂剩餘耐久排序',
-                   'Ranked by waves cleared, then auditorium HP', 15, MUTED, 'center')
-        self.pixel_frame((260, 192, 632, 39), FRAME_INSET, BLUE, step=4)
-        self.label(309, 212, '名次', 'Rank', 14, BLUE, 'center')
-        self.label(364, 212, '暱稱', 'Nickname', 14, BLUE)
-        self.label(670, 212, '守住波次', 'Waves cleared', 14, BLUE, 'center')
-        self.label(824, 212, '禮堂耐久', 'Auditorium HP', 14, BLUE, 'center')
+        self.label(576, 166, '依分數排序 · 舊成績沿用原有順序',
+                   'Ranked by score · Legacy entries keep their original order', 15, MUTED, 'center')
+        self.pixel_frame((207, 192, 738, 39), FRAME_INSET, BLUE, step=4)
+        self.label(245, 212, '名次', 'Rank', 14, BLUE, 'center')
+        self.label(287, 212, '暱稱', 'Nickname', 14, BLUE)
+        self.label(677, 212, '守住波次', 'Waves cleared', 14, BLUE, 'center')
+        self.label(855, 212, '分數', 'Score', 14, GOLD, 'center')
         for rank, score in enumerate(self.leaderboard_scores, 1):
             y = 251 + 31 * (rank - 1)
             current = score.id == self.recorded_score_id and self.leaderboard_return_phase == 'loss'
             if current or rank % 2:
                 fill = '#314b43' if current else FRAME_INSET
-                self.pixel_box((260, y - 14, 632, 28), fill, 3)
+                self.pixel_box((207, y - 14, 738, 28), fill, 3)
             color = GOLD if rank == 1 else GREEN if current else TEXT
-            self.text(309, y, str(rank), 17, color, 'center')
-            self.canvas.text(364, y, score.name, 16, color, 'w', regular_digits=True)
-            self.text(670, y, str(score.waves), 17, color, 'center')
-            self.text(824, y, str(score.auditorium_hp), 17, color, 'center')
+            self.text(245, y, str(rank), 17, color, 'center')
+            self.canvas.text(287, y, score.name, 16, color, 'w', regular_digits=True)
+            self.text(677, y, str(score.waves), 17, color, 'center')
+            points = '—' if score.score is None else f'{score.score:,}'
+            self.text(855, y, points, 17, color, 'center')
         if self.leaderboard_error:
             self.label(576, 357, '無法讀取本機排行。', 'Could not load the local leaderboard.',
                        17, RED, 'center')

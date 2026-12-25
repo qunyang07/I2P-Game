@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from functools import cached_property
+from .resource_icons import draw_resource_icon
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,9 @@ class WorldCanvas:
 
     def rect(self, x, y, *args, **style):
         self.canvas.rect(*self.screen_point(x, y), *args, **style)
+
+    def draw_resource_icon(self, x, y, *, energy, scale):
+        draw_resource_icon(self.canvas, *self.screen_point(x, y), energy=energy, scale=scale)
 
     def circle(self, x, y, *args, **style):
         self.canvas.circle(*self.screen_point(x, y), *args, **style)

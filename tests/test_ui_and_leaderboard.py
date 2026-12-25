@@ -1,5 +1,6 @@
 """Headless regression checks for game controls, menus and local score storage."""
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -289,6 +290,27 @@ class PauseNavigationTests(unittest.TestCase):
 
 
 class LeaderboardTests(unittest.TestCase):
+    def test_legacy_database_migrates_and_ranked_scores_sort_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'scores.sqlite3'
+            database = sqlite3.connect(path)
+            with database:
+                database.execute("""CREATE TABLE endless_scores (
+                    id INTEGER PRIMARY KEY, name TEXT, waves INTEGER, auditorium_hp INTEGER
+                )""")
+                database.execute("INSERT INTO endless_scores VALUES (1, 'Legacy', 99, 90)")
+            database.close()
+            board = Leaderboard(path)
+            self.assertIsNone(board.top()[0].score)
+            first = board.add('First', 10, 90, score=100)
+            second = board.add('Second', 10, 90, score=100)
+            higher = board.add('Higher', 8, 0, score=200)
+            self.assertEqual([score.id for score in Leaderboard(path).top()],
+                             [higher, first, second, 1])
+            for invalid in (-1, 1_000_001, 1.5):
+                with self.assertRaises(LeaderboardUnavailable):
+                    board.add('Invalid', 9, 0, score=invalid)
+
     def test_scores_persist_and_sort_by_waves_hp_and_id(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'nested' / 'scores.sqlite3'

@@ -77,7 +77,9 @@ Wave 1 is always clear. Preparation shows the next event, and the start button k
 
 ## Endless leaderboard
 
-Open the leaderboard from the main menu or an Endless results screen. Choose **Record score** after a run to enter a nickname and save the result. The top 10 are ranked by waves cleared, then remaining auditorium HP. Exact ties keep the earlier entry first.
+Open the leaderboard from the main menu or an Endless results screen. Choose **Record score** after a run to enter a nickname and save the result. The top 10 are ranked by score, then waves cleared, then remaining auditorium HP. Exact ties keep the earlier entry first. Older entries with no score rank below scored entries and keep their relative order.
+
+Endless scores are whole numbers from 0 to 1,000,000. Waves cleared account for up to 760,000 points. The other points come from combat speed (55,000), enemy and Boss kills (55,000), damage dealt by the player and towers (60,000), and damage efficiency (70,000). The speed bonus compares active combat time with a target based on waves and kills. For the same progress and kills, finishing faster earns more points. Damage efficiency uses the HP lost by the defender, the auditorium and defenses throughout the run, with a smaller penalty for defenses absorbing hits. The score appears before you register it.
 
 Scores are stored locally in your home directory under `.i2p_game/leaderboard.sqlite3`. Runs that use developer tools to change waves, resources, enemies, or invincibility count as practice runs.
 

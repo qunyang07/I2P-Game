@@ -335,7 +335,7 @@ class SceneTests(unittest.TestCase):
         ui.open_score_entry()
         ui.score_text_input('player')
         ui.save_score()
-        ui.leaderboard.add.assert_called_once_with('player', 0, 0)
+        ui.leaderboard.add.assert_called_once_with('player', 0, 0, score=0)
         ui.close_leaderboard()
         ui.draw()
         self.assertEqual(ui.scene.loss_age, LOSS_END)
