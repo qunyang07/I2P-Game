@@ -120,6 +120,41 @@ class TrainingGroundTests(unittest.TestCase):
         self.assertFalse(game.free_practice)
         self.assertEqual((game.stats.bosses, game.endless_cleared), (1, 0))
 
+    def test_practice_preserves_next_wave_forecast_and_cleared_count(self):
+        for finish_early in (False, True):
+            with self.subTest(finish_early=finish_early):
+                ui = Interface(Mock(chinese=False), leaderboard=Mock())
+                ui.start_training()
+                ui.set_developer_open(False)
+                game = ui.game
+                ui.start_next_wave()
+                game.spawned = game.wave_total
+                with patch('i2p_game.game.wave_events.forecast', return_value='bears'):
+                    ui.tick(0.05)
+                self.assertEqual((game.phase, game.endless_cleared), ('prepare', 1))
+                bear_side = game.bear_side
+
+                for _ in range(2):
+                    ui.toggle_training_practice()
+                    self.assertIsNone(game.event)
+                    self.assertTrue(game.dev_place_enemy(0, 350, 280))
+                    if finish_early:
+                        ui.toggle_training_practice()
+                    else:
+                        game.enemies[0].hp = 0
+                        game.xp = game.next_xp - 1
+                        ui.tick(0.05)
+                        self.assertTrue(game.choose_upgrade(0))
+                    self.assertEqual((game.phase, game.wave, game.endless_cleared), ('prepare', 0, 1))
+                    self.assertEqual((game.next_event, game.bear_side), ('bears', bear_side))
+                    self.assertFalse(game.endless_ready)
+
+                ui.start_next_wave()
+                self.assertEqual((game.phase, game.wave, game.endless_cleared), ('combat', 1, 1))
+                self.assertEqual((game.event, game.bear_side), ('bears', bear_side))
+                self.assertIsNone(game.next_event)
+                self.assertGreater(game.rush_count, 0)
+
 
 class MouseCombatTests(unittest.TestCase):
     def test_right_click_uses_the_same_melee_cooldown_in_all_modes(self):

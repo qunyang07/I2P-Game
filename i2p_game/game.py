@@ -260,6 +260,18 @@ class Game:
         else:
             self.wave = max(0, min(len(self.waves) - 1, int(wave)))
         self.event = self.next_event = None
+        self.queue_wave()
+        self.clear_wave_field()
+        self.boss_encounters = int(self.difficulty == 'hard' and self.wave > BOSS_WAVE)
+        self.endless_cleared = self.wave
+        self.standard_cleared = self.wave
+        self.endless_ready = False
+        self.phase = 'combat'
+        self.message(f'開發者模式：從第 {self.wave + 1} 波開始',
+                     f'Developer mode: restarted at wave {self.wave + 1}')
+
+    def clear_wave_field(self):
+        """Remove transient combat state while keeping the selected wave and forecast."""
         self.boss_shifts.clear()
         self.boss_deaths.clear()
         self.relics.quakes.clear()
@@ -267,7 +279,6 @@ class Game:
         self.relics.dash_left = 0.0
         self.opening_age = None
         self.level_fx_left = 0.0
-        self.queue_wave()
         self.reset_vending()
         self.enemies.clear()
         for tower in self.towers:
@@ -281,23 +292,19 @@ class Game:
         self.attack_effects.clear()
         self.pickup_pulses.clear()
         self.endless_boss_states.clear()
-        self.boss_encounters = int(self.difficulty == 'hard' and self.wave > BOSS_WAVE)
         self.boss_spawned = False
         self.boss_preparation = False
         self.boss_phase = 0
-        self.endless_cleared = self.wave
-        self.standard_cleared = self.wave
-        self.endless_ready = False
-        self.phase = 'combat'
         self.reset_boss_attacks()
-        self.message(f'開發者模式：從第 {self.wave + 1} 波開始',
-                     f'Developer mode: restarted at wave {self.wave + 1}')
 
     def toggle_free_practice(self):
-        free_practice = not self.free_practice
-        self.dev_set_wave(self.wave)
-        self.free_practice = free_practice
-        if free_practice:
+        if not self.free_practice and self.phase == 'combat':
+            self.dev_set_wave(self.wave)
+        else:
+            self.clear_wave_field()
+        if not self.free_practice:
+            self.free_practice = True
+            self.phase = 'combat'
             self.spawned = self.wave_total
             self.message('自由對練：請放置敵人', 'Free practice: place enemies to fight')
         else:
@@ -308,8 +315,9 @@ class Game:
         self.free_practice = self.practice_enemy_placed = False
         self.spawned = 0
         self.spawn_wait = 0.75
+        self.charge_warned = False
         self.phase = 'prepare'
-        self.endless_ready = True
+        self.endless_ready = self.endless_cleared <= self.wave
         self.projectiles.clear()
         self.lake_frogs.clear()
         self.clear_dog_effects()
