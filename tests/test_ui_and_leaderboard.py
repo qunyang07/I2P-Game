@@ -10,7 +10,8 @@ from unittest.mock import Mock, patch
 import pygame
 
 from i2p_game.artwork import TITLE_BACKGROUND
-from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT
+from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT, FIELD
+from i2p_game.endless_view import Camera
 from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME
 from i2p_game.interface import Interface
 from i2p_game.launcher import make_sniper_reticle
@@ -18,6 +19,7 @@ from i2p_game.leaderboard import (
     LEADERBOARD_LIMIT, SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable,
 )
 from i2p_game.models import Button
+from i2p_game.training import BULLET_DISTANCE, BULLET_WARNING, FAN_WARNING
 
 
 class TitleBackgroundTests(unittest.TestCase):
@@ -49,6 +51,23 @@ class TitleBackgroundTests(unittest.TestCase):
 
 
 class TrainingGroundTests(unittest.TestCase):
+    def test_shooting_taps_bypass_cooldown_but_held_fire_does_not(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training('shooting')
+        ui.drawn_phase = 'combat'
+        aim = (425, 525)
+        ui.click(*aim)
+        ui.release_pointer(*aim)
+        self.assertGreater(ui.game.attack_wait, 0)
+        ui.click(*aim)
+        self.assertEqual(len(ui.game.projectiles), 2)
+        for _ in range(4):
+            ui.tick(0.05)
+        self.assertEqual(len(ui.game.projectiles), 2)
+        for _ in range(7):
+            ui.tick(0.05)
+        self.assertEqual(len(ui.game.projectiles), 3)
+
     def test_main_menu_opens_training_and_restart_keeps_it_unranked(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())
         ui.draw()
@@ -56,6 +75,15 @@ class TrainingGroundTests(unittest.TestCase):
         ui.key_up('right')
         ui.key_down('right')
         ui.key_up('right')
+        ui.key_down('enter')
+        ui.key_up('enter')
+        self.assertTrue(ui.choosing_training)
+        ui.draw()
+        self.assertEqual([b.action for b in ui.buttons[:3]],
+                         [ui.choose_shooting_difficulty, ui.choose_movement_difficulty, ui.start_training])
+        for _ in range(2):
+            ui.key_down('right')
+            ui.key_up('right')
         ui.key_down('enter')
         self.assertTrue(ui.training)
         self.assertTrue(ui.developer_open)
@@ -71,6 +99,250 @@ class TrainingGroundTests(unittest.TestCase):
         self.assertFalse(ui.training)
         self.assertFalse(ui.game.dev_invincible)
         self.assertTrue(ui.can_record_score)
+
+    def test_shooting_has_multiple_waves_fixed_player_and_results(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training('shooting')
+        game = ui.game
+        start = (game.player_x, game.player_y)
+        targets = [(enemy.x, enemy.y) for enemy in game.enemies]
+        ui.tick(0.05, {'w', 'a'})
+        self.assertEqual((game.player_x, game.player_y), start)
+        self.assertEqual([(enemy.x, enemy.y) for enemy in game.enemies], targets)
+        for x, y in targets:
+            self.assertTrue(game.fire_player((x, y)))
+            for _ in range(20):
+                ui.tick(0.05)
+        self.assertEqual(ui.drill.wave, 2)
+        while game.phase == 'combat':
+            for enemy in game.enemies:
+                enemy.hp = 0
+            ui.tick(0.05)
+        self.assertEqual(game.phase, 'training_result')
+        self.assertTrue(ui.drill.completed)
+        self.assertFalse(ui.can_record_score)
+
+        ui.start_training('shooting', 2)
+        target = game.enemies[0]
+        x = target.x
+        ui.tick(0.05)
+        self.assertNotEqual(target.x, x)
+        ui.drill.time_left = 0
+        ui.tick(0.05)
+        self.assertEqual(game.phase, 'training_result')
+        self.assertFalse(ui.drill.completed)
+        ui.restart()
+        self.assertEqual((game.phase, ui.drill.wave, ui.drill.difficulty), ('combat', 1, 2))
+
+    def test_movement_spawns_chargers_and_bullets_and_checks_health_and_timer(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        for level in range(3):
+            ui.start_training('movement', level)
+            game = ui.game
+            ui.drill.chaser_wait = 0
+            x = game.player_x
+            ui.tick(0.05, {'d'})
+            self.assertGreater(game.player_x, x)
+            self.assertEqual(len(game.enemies), 1)
+            ui.drill.barrage_wait = 0
+            ui.tick(0.05)
+            shot, = ui.drill.queued_shots
+            self.assertIsNotNone(shot)
+            self.assertFalse(game.projectiles)
+            self.assertGreaterEqual(((shot.projectile.x - game.player_x) ** 2
+                                     + (shot.projectile.y - game.player_y) ** 2) ** 0.5,
+                                    BULLET_DISTANCE - 0.001)
+            aim = shot.aim
+            ui.drill.barrage_wait = 5
+            ui.drill.chaser_wait = 5
+            for _ in range(round(BULLET_WARNING[level] / 0.05) + 1):
+                ui.tick(0.05, {'s'})
+            self.assertEqual(len(game.projectiles), 1)
+            self.assertEqual(game.projectiles[0].target_type, 'player')
+            self.assertEqual(shot.aim, aim)
+            self.assertFalse(ui.drill.queued_shots)
+            self.assertIsNone(ui.endless_aim(550, 390))
+            game.player_hp = 1
+            game.hurt_wait = 0
+            game.enemies.append(game.new_regular_enemy(1, game.player_x, game.player_y))
+            ui.tick(0.05)
+            self.assertEqual(game.phase, 'training_result')
+            self.assertFalse(ui.drill.completed)
+            ui.restart()
+            self.assertEqual(ui.drill.difficulty, level)
+            ui.drill.time_left = 0
+            ui.tick(0.05)
+            self.assertEqual(game.phase, 'training_result')
+            self.assertTrue(ui.drill.completed)
+
+    def test_training_patterns_vary_and_projectiles_can_miss_the_original_aim(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training('shooting', 2)
+        paths = [tuple(ui.drill.target_offset(pattern, t) for t in (0.2, 0.6, 1.0))
+                 for pattern in range(4)]
+        self.assertEqual(len(set(paths)), 4)
+        self.assertEqual(len({path[1][1] for path in paths}), 3)
+        ui.start_training('movement')
+        game = ui.game
+        left, top, width, height = game.field
+        game.rng.seed(9)
+        for x, y in ((left + 16, top + 16), (left + width - 16, top + height - 16)):
+            game.player_x, game.player_y = x, y
+            aims = set()
+            for _ in range(20):
+                ui.drill.barrages = 0
+                ui.drill.queued_shots.clear()
+                ui.drill.spawn_barrage(game)
+                shot, = ui.drill.queued_shots
+                aims.add(shot.aim)
+                self.assertGreaterEqual(((shot.projectile.x - x) ** 2 + (shot.projectile.y - y) ** 2) ** 0.5,
+                                        BULLET_DISTANCE - 0.001)
+                self.assertTrue(left <= shot.projectile.x < left + width)
+                self.assertTrue(top <= shot.projectile.y < top + height)
+            self.assertIn((x, y), aims)
+            self.assertGreater(len(aims), 1)
+
+    def test_movement_volley_spreads_and_burst_releases_in_sequence(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training('movement', 2)
+        game, drill = ui.game, ui.drill
+        drill.barrage_wait = 10
+        drill.chaser_wait = 10
+        drill.barrages = 1
+        drill.spawn_barrage(game)
+        self.assertEqual(len({shot.aim for shot in drill.queued_shots}), 7)
+        self.assertEqual(len({shot.delay for shot in drill.queued_shots}), 1)
+        drill.queued_shots.clear()
+
+        drill.barrages = 3
+        drill.spawn_barrage(game)
+        self.assertEqual(len({shot.aim for shot in drill.queued_shots}), 1)
+        launched = []
+        for _ in range(20):
+            before = len(game.projectiles)
+            ui.tick(0.05)
+            if len(game.projectiles) > before:
+                launched.append(len(game.projectiles))
+        self.assertEqual(launched, [1, 2, 3, 4, 5])
+
+    def test_hard_dodge_refills_two_chasers_and_has_fog_and_fixed_lanes(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        barrage_counts = []
+        for difficulty in (0, 2):
+            ui.start_training('movement', difficulty)
+            game, drill = ui.game, ui.drill
+            game.rng.seed(20)
+            game.dev_invincible = True
+            peak = 0
+            for _ in range(200):
+                ui.tick(0.05)
+                peak = max(peak, len(game.enemies))
+            self.assertLessEqual(peak, 2)
+            barrage_counts.append(drill.barrages)
+        self.assertEqual(peak, 2)
+        self.assertGreater(barrage_counts[1], barrage_counts[0])
+        for chaser in game.enemies:
+            drill.chaser_time_left[id(chaser)] = 0
+        drill.chaser_wait = 0
+        ui.tick(0.05)
+        self.assertEqual(len(game.enemies), 1)
+
+        self.assertFalse(drill.fog_active)
+        drill.elapsed = 27
+        self.assertTrue(drill.fog_active)
+        self.assertEqual(drill.dodge_stage, 3)
+        self.assertIsNone(game.event)
+        drill.barrages = 2
+        drill.queued_shots.clear()
+        drill.spawn_barrage(game)
+        self.assertEqual(len(drill.queued_shots), 14)
+        self.assertTrue(all(shot.projectile.vy == 0 for shot in drill.queued_shots))
+        lanes = sorted({shot.projectile.y for shot in drill.queued_shots})
+        self.assertEqual(len(lanes), 14)
+        self.assertGreater(max(b - a for a, b in zip(lanes, lanes[1:])), 150)
+
+    def test_training_score_rewards_accuracy_speed_and_fewer_hits(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training('shooting', 2)
+        drill = ui.drill
+        total = sum(drill.target_count(wave) for wave in range(1, 9))
+        drill.shots_fired = total
+        drill.elapsed = 25
+        quick = drill.result_score(total)
+        self.assertEqual(drill.accuracy(total), 1.0)
+        self.assertGreater(quick, 0)
+        self.assertLessEqual(quick, 100)
+        drill.elapsed = 60
+        slow = drill.result_score(total)
+        self.assertLess(slow, quick)
+        drill.shots_fired *= 2
+        self.assertLess(drill.result_score(total), slow)
+        self.assertEqual(drill.result_score(0), 0)
+        ui.start_training('movement', 2)
+        game, drill = ui.game, ui.drill
+        self.assertEqual(drill.result_score(0), 100)
+        for _ in range(2):
+            game.enemies.append(game.new_regular_enemy(1, game.player_x, game.player_y))
+        ui.tick(0.05)
+        self.assertEqual(drill.hits_taken, 1)
+        self.assertEqual(drill.result_score(0), 80)
+
+    def test_fan_warning_and_wall_gap_at_camera_edges(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        for difficulty in range(3):
+            ui.start_training('movement', difficulty)
+            drill = ui.drill
+            drill.barrages = 1
+            drill.spawn_barrage(ui.game)
+            self.assertGreater(len(drill.queued_shots), 1)
+            self.assertEqual({shot.delay for shot in drill.queued_shots}, {FAN_WARNING[difficulty]})
+            self.assertGreater(FAN_WARNING[difficulty], BULLET_WARNING[difficulty])
+
+        game = ui.game
+        top, height = game.field[1], game.field[3]
+        for y in (top + 16, top + height / 2, top + height - 16):
+            game.player_y = y
+            for zoom in (0, 0.6, 1):
+                camera = Camera.follow(FIELD, game.field, game.player_x, y, zoom)
+                view_top, view_height = camera.bounds[1], camera.bounds[3]
+                for barrage in (2, 5, 8):
+                    drill.barrages = barrage
+                    drill.queued_shots.clear()
+                    drill.spawn_barrage(game, zoom_out=zoom)
+                    lanes = sorted(shot.projectile.y for shot in drill.queued_shots)
+                    lower, upper = max(zip(lanes, lanes[1:]), key=lambda pair: pair[1] - pair[0])
+                    self.assertGreater(lower, view_top + 0.2 * view_height)
+                    self.assertLess(upper, view_top + 0.8 * view_height)
+
+    def test_wandering_targets_change_course_and_expired_chasers_are_replaced(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training('shooting', 2)
+        game = ui.game
+        game.rng.seed(11)
+        targets = ui.drill.wandering_targets
+        self.assertGreater(len(targets), 0)
+        ui.tick(0.05)
+        goals = [path.goal for path in targets]
+        self.assertGreater(len({path.change_in for path in targets}), 1)
+        for _ in range(25):
+            ui.tick(0.05)
+        self.assertNotEqual(goals, [path.goal for path in targets])
+
+        ui.start_training('movement')
+        game.rng.seed(11)
+        ui.drill.spawn_chaser(game)
+        old, = game.enemies
+        old_position = (old.x, old.y)
+        ui.drill.chaser_time_left[id(old)] = 0.01
+        ui.tick(0.05)
+        self.assertFalse(game.enemies)
+        self.assertNotIn(id(old), ui.drill.chaser_time_left)
+        self.assertEqual(game.player_hp, game.max_player_hp)
+        ui.drill.chaser_wait = 0
+        ui.tick(0.05)
+        new, = game.enemies
+        self.assertNotEqual((new.x, new.y), old_position)
+        self.assertGreater(ui.drill.chaser_time_left[id(new)], 3)
 
     def test_free_practice_uses_placed_enemies_and_preserves_defenses(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())

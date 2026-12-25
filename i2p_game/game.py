@@ -1495,8 +1495,8 @@ class Game:
                 nearest_gap, nearest = gap, enemy
         return nearest
 
-    def fire_player(self, aim):
-        if self.phase != 'combat' or self.cutscene or self.attack_wait > 0:
+    def fire_player(self, aim, *, ignore_cooldown=False):
+        if self.phase != 'combat' or self.cutscene or (self.attack_wait > 0 and not ignore_cooldown):
             return False
         origin = self.player_x, self.player_y
         dx, dy = aim[0] - origin[0], aim[1] - origin[1]

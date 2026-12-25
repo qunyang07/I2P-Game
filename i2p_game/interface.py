@@ -38,6 +38,7 @@ from .scoring import endless_score
 from .scene_fx import LOSS_END, LOSS_SCENE, SceneEffects, enemy_hop, night_field, result_offset
 from .shark_attacks import SHARK_ATTACK_NAMES, SharkDash
 from .shark_fx import draw_shark_attack
+from .training import CHASER_LIFETIME, DIFFICULTIES, SHOOTING_WAVES, TrainingDrill
 
 # Runs of solid pixels on an odd grid, mirrored about the aim point on both axes.
 CROSSHAIR_FLASH_TIME = 0.10
@@ -117,6 +118,9 @@ class Interface:
         self.sound_bank = sounds
         self.muted = False
         self.training = False
+        self.choosing_training = False
+        self.drill = None
+        self.choosing_drill = None
         self.window_focused = True
         self.menu_state = None
         self.canvas = canvas
@@ -459,6 +463,14 @@ class Interface:
             6: {'left': 5, 'right': 3, 'up': 2, 'down': 2},
             7: {'left': 0, 'right': 2, 'up': 6, 'down': 2},
         }
+        if self.choosing_training:
+            index = self.focused_button_index
+            if direction in ('left', 'right') and index < 3:
+                step = -1 if direction == 'left' else 1
+                self.focused_button_index = (index + step) % 3
+            elif direction in ('up', 'down'):
+                self.focused_button_index = 0 if index == 3 else 3
+            return
         if self.choosing_difficulty:
             neighbors = {
                 0: {'left': 1, 'right': 1, 'up': 2, 'down': 2},
@@ -557,6 +569,8 @@ class Interface:
             self.melee_sound.fadeout(45)
 
     def perform_melee(self):
+        if self.drill is not None:
+            return
         if self.game.manual_attack() and self.melee_sound is not None and not self.muted:
             self.stop_melee_sound()
             self.melee_sound.play()
@@ -583,7 +597,8 @@ class Interface:
 
     def add_menu_sounds(self):
         """Compare the menu with the last frame, so keys and mouse sound alike."""
-        page = (self.game.phase, self.choosing_difficulty, self.exit_confirmation, self.canvas.chinese)
+        page = (self.game.phase, self.choosing_difficulty, self.choosing_training,
+                self.exit_confirmation, self.canvas.chinese)
         focus = (self.focused_button_index, self.encyclopedia_category,
                  self.encyclopedia_focus_area, self.encyclopedia_focus_profile)
         previous, self.menu_state = self.menu_state, (self.in_main_menu, page, focus)
@@ -609,6 +624,9 @@ class Interface:
     def reset_session_controls(self):
         self.stop_sounds()
         self.training = False
+        self.choosing_training = False
+        self.drill = None
+        self.choosing_drill = None
         self.shown_relic_choices = None
         self.dash_requested = False
         self.scene = SceneEffects()
@@ -650,9 +668,30 @@ class Interface:
     def start_endless(self):
         self.start(mode='endless')
 
-    def start_training(self):
+    def choose_training(self):
+        self.game.phase = 'title'
+        self.choosing_training = True
+        self.choosing_drill = None
+        self.buttons.clear()
+        self.focused_button_index = 0
+
+    def choose_shooting_difficulty(self):
+        self.choose_training()
+        self.choosing_drill = 'shooting'
+
+    def choose_movement_difficulty(self):
+        self.choose_training()
+        self.choosing_drill = 'movement'
+
+    def start_training(self, drill=None, difficulty=0):
         self.start_endless()
         self.training = True
+        if drill is not None:
+            self.drill = TrainingDrill(drill, difficulty)
+            self.drill.start(self.game)
+            if drill == 'movement':
+                self.endless_zoom = self.endless_zoom_target = 0.6
+            return
         self.game.parts = self.game.energy = 100
         self.game.dev_toggle_invincible()
         self.game.opening_age = None
@@ -661,7 +700,9 @@ class Interface:
         self.set_developer_open(True)
 
     def restart(self):
-        if self.training:
+        if self.drill is not None:
+            self.start_training(self.drill.kind, self.drill.difficulty)
+        elif self.training:
             self.start_training()
         elif self.game.tutorial_active:
             self.start_tutorial()
@@ -674,6 +715,8 @@ class Interface:
         self.focused_button_index = 0
 
     def back_to_mode_selection(self):
+        self.choosing_training = False
+        self.choosing_drill = None
         self.choosing_difficulty = False
         self.buttons.clear()
         self.focused_button_index = 0
@@ -761,6 +804,8 @@ class Interface:
 
     def start_next_wave(self):
         self.prepare_selection_active = False
+        if self.drill is not None:
+            return
         if self.game.tutorial_active:
             if not self.tutorial_allows(TUTORIAL_START):
                 return
@@ -1022,7 +1067,8 @@ class Interface:
         if key == 'm':
             self.toggle_mute()
             return
-        if key == 'f3' and not self.confirmation_open and self.game.phase in ('combat', 'prepare', 'upgrade'):
+        if (key == 'f3' and self.drill is None and not self.confirmation_open
+                and self.game.phase in ('combat', 'prepare', 'upgrade')):
             self.set_developer_open(not self.developer_open)
             return
         if self.tutorial_input_locked and key != 'escape':
@@ -1091,9 +1137,9 @@ class Interface:
         if phase == 'title':
             if key in ('up', 'down', 'left', 'right'):
                 self.move_title_focus(key)
-            elif key == 'escape' and self.choosing_difficulty:
-                self.back_to_mode_selection()
-            elif key == 'h' and not self.choosing_difficulty:
+            elif key == 'escape' and (self.choosing_difficulty or self.choosing_training):
+                (self.choose_training if self.choosing_drill else self.back_to_mode_selection)()
+            elif key == 'h' and not (self.choosing_difficulty or self.choosing_training):
                 self.help()
         elif phase == 'help':
             if key == 'escape':
@@ -1130,7 +1176,7 @@ class Interface:
         elif phase in ('combat', 'prepare'):
             if key == 'escape':
                 self.pause()
-            elif key == 'q':
+            elif key == 'q' and self.drill is None:
                 self.cycle_game_speed()
             elif phase == 'combat' and key == 'space':
                 self.perform_melee()
@@ -1184,6 +1230,11 @@ class Interface:
                 self.resume()
             elif key == 'r':
                 self.restart()
+        elif phase == 'training_result':
+            if key in ('r', 'backspace'):
+                self.restart()
+            elif key == 'escape':
+                self.choose_training()
         elif phase in ('win', 'loss'):
             if key in ('r', 'enter'):
                 self.restart()
@@ -1316,10 +1367,15 @@ class Interface:
             self.endless_zoom_target = max(0.0, min(1.0, self.endless_zoom_target - steps * 0.16))
 
     def endless_aim(self, x, y):
+        if self.drill is not None and self.drill.kind == 'movement':
+            return None
         game = self.game
         if game.mode != 'endless' or game.phase != 'combat' or self.developer_open:
             return None
-        return self.endless_world_point(x, y, self.endless_camera())
+        camera = self.endless_camera()
+        if self.drill is not None:
+            return camera.to_world(x, y) if inside(x, y, camera.screen_bounds) else None
+        return self.endless_world_point(x, y, camera)
 
     @staticmethod
     def endless_world_point(x, y, camera):
@@ -1411,6 +1467,13 @@ class Interface:
                 self.clear_prepare_focus()
             return
         camera = self.endless_camera() if self.game.mode == 'endless' else None
+        if self.drill is not None:
+            if not right and self.drill.kind == 'shooting':
+                aim = self.endless_aim(x, y)
+                if aim is not None:
+                    self.fire_held = True
+                    self.fire_at(aim, ignore_cooldown=True)
+            return
         world_point = self.endless_world_point(x, y, camera) if camera else (x, y)
         if world_point is None:
             if self.game.phase == 'prepare':
@@ -1509,7 +1572,10 @@ class Interface:
         base_hp = self.game.base_hp
         if not self.developer_open:
             old_position = self.game.player_x, self.game.player_y
-            self.game.update(frame_dt, dx, dy, time_scale=self.game_speed)
+            if self.drill is not None:
+                self.drill.update(self.game, frame_dt, dx, dy, zoom_out=self.endless_zoom)
+            else:
+                self.game.update(frame_dt, dx, dy, time_scale=self.game_speed)
             if self.game.phase == 'loss' and self.scene.loss_age == 0:
                 self.stop_melee_sound()
             self.scene.update(self.game, frame_dt, old_position)
@@ -1563,6 +1629,22 @@ class Interface:
             draw.canvas.draw_cached_world_terrain(camera, game.field, background, origin)
         else:
             draw_terrain(draw, camera, game.field, background, origin)
+        if self.drill is not None:
+            lanes = {(shot.projectile.x, shot.projectile.y, shot.aim)
+                     for shot in self.drill.queued_shots}
+            marks = 8 if len(lanes) > 6 else 12
+            warning_color = '#ff4949' if int(self.drill.elapsed * 6) % 2 == 0 else '#8b212e'
+            for x, y, aim in lanes:
+                dx, dy = aim[0] - x, aim[1] - y
+                for step in range(marks):
+                    head, tail = step / marks, (step + 0.6) / marks
+                    draw.line((x + dx * head, y + dy * head),
+                              (x + dx * tail, y + dy * tail), warning_color, width=2)
+            for x, y in {(x, y) for x, y, _ in lanes}:
+                draw.circle(x, y, 15, None, outline=warning_color, width=3)
+            if self.defender_visible():
+                draw.circle(game.player_x, game.player_y, PLAYER_RADIUS, '#224e68', outline=BLUE, width=2)
+            return
         base_x, base_y = game.base
         self.draw_courtyard(base_x, base_y, rainy)
         for index, (x, y) in enumerate(self.visible_pads()):
@@ -1900,9 +1982,14 @@ class Interface:
                 self.bar(pose_x - 26, sprite_top - 9, 52, 6,
                          enemy.hp / enemy.max_hp, '#ffa137', border=1)
             elif not kind.boss:
-                self.bar(pose_x - 17, sprite_top - 6, 34, 4,
-                         enemy.hp / enemy.max_hp,
-                         late_waves.ELITE_COLORS.get(enemy.elite, RED), border=1)
+                lifetime = self.drill.chaser_time_left.get(id(enemy)) if self.drill else None
+                if lifetime is None:
+                    fraction = enemy.hp / enemy.max_hp
+                    bar_color = late_waves.ELITE_COLORS.get(enemy.elite, RED)
+                else:
+                    fraction = lifetime / CHASER_LIFETIME[self.drill.difficulty]
+                    bar_color = RED if lifetime <= 1 else GOLD
+                self.bar(pose_x - 17, sprite_top - 6, 34, 4, fraction, bar_color, border=1)
                 if enemy.elite:
                     elite_fx.draw_badge(draw, enemy.elite, pose_x - 24, sprite_top - 4)
             elif camera is not None:
@@ -2001,8 +2088,12 @@ class Interface:
             for channel in channels
         )
 
-    def fire_at(self, aim):
-        if self.game.fire_player(aim):
+    def fire_at(self, aim, *, ignore_cooldown=False):
+        if self.drill is None:
+            fired = self.game.fire_player(aim)
+        else:
+            fired = self.drill.fire(self.game, aim, ignore_cooldown=ignore_cooldown)
+        if fired:
             self.crosshair_flash = CROSSHAIR_FLASH_TIME
 
     @property
@@ -2071,7 +2162,11 @@ class Interface:
         self.scene.focus_loss(draw, game, self.battle_camera)
         self.scene.shake(draw, game)
         if game.phase == 'combat':
-            wave_events.draw_weather(draw, game, self.battle_camera)
+            if self.drill is not None and self.drill.fog_active and self.battle_camera is not None:
+                clearings = (((game.player_x, game.player_y), wave_events.FOG_PLAYER),)
+                wave_events.draw_fog(draw, self.battle_camera, clearings, opacity=105)
+            else:
+                wave_events.draw_weather(draw, game, self.battle_camera)
             self.scene.draw_lightning(draw)
             if game.boss_shifts:
                 self.draw_phase_notice()
@@ -2245,6 +2340,15 @@ class Interface:
     def draw_hud(self):
         draw, game = self.canvas, self.game
         self.pixel_frame((20, 18, 1112, 72), PANEL, step=6, rim=3)
+        if self.drill is not None:
+            self.label(38, 54, '訓練場', 'Training ground', 24)
+            self.label(338, 39, '守衛生命', 'Defender HP', 14, BLUE)
+            self.text(510, 39, f'{game.player_hp} / {game.max_player_hp}', 15, TEXT, 'e')
+            self.pixel_meter(338, 55, 172, 17, game.player_hp / game.max_player_hp,
+                             DEFENDER_METER, segments=9)
+            if game.phase == 'combat':
+                self.pause_button(1070, 29, 42, 42)
+            return
         for x in (317, 528):
             draw.rect(x, 30, 2, 48, FRAME_INK)
             draw.rect(x + 2, 33, 1, 42, FRAME_EDGE)
@@ -2330,7 +2434,31 @@ class Interface:
         endless_mode = game.mode == 'endless'
         self.pixel_frame(SIDE, PANEL, step=6, rim=3)
         draw.rect(868, 146, 246, 2, FRAME_EDGE)
-        if self.training:
+        if self.drill is not None:
+            title = (('射擊訓練', 'Shooting training') if self.drill.kind == 'shooting'
+                     else ('走位訓練', 'Movement training'))
+            self.label(868, 135, *title, 15, BLUE)
+            drill = self.drill
+            self.label(868, 161, *DIFFICULTIES[drill.difficulty], 14, MUTED)
+            seconds = ceil(drill.time_left)
+            self.label(868, 206, f'剩餘 {seconds} 秒', f'{seconds} seconds left', 20, GOLD)
+            if drill.kind == 'shooting':
+                waves = f'{drill.wave}/{SHOOTING_WAVES[drill.difficulty]}'
+                self.label(868, 249, f'波次 {waves}', f'Wave {waves}', 17)
+                count = len(game.enemies)
+                self.label(868, 280, f'剩餘靶數 {count}', f'Targets remaining {count}', 16)
+                self.label(868, 334, '點擊立即射擊', 'Click to fire instantly', 15, MUTED)
+                self.label(868, 360, '長按按原速連射', 'Hold for normal fire rate', 13, MUTED)
+            else:
+                stage = drill.dodge_stage
+                self.label(868, 242, f'階段 {stage}/3', f'Stage {stage}/3', 17)
+                if drill.fog_active:
+                    self.label(868, 264, '起霧', 'Fog', 14, BLUE)
+                self.label(868, 280, 'WASD 閃避怪物和子彈', 'WASD to dodge enemies and shots', 13, MUTED)
+                self.label(868, 311, '紅色閃線提示子彈路線', 'Flashing red lines show shot paths', 12, RED)
+                self.label(868, 337, '追兵血條顯示剩餘時間', 'Chaser bars show time left', 13, GOLD)
+            return
+        elif self.training:
             self.label(868, 135, '訓練場 · F3 控制台', 'Training ground · F3 controls', 13, BLUE)
         else:
             self.label(868, 135, '戰況', 'STATUS', 15, MUTED)
@@ -2624,6 +2752,29 @@ class Interface:
         self.label(576, 264, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 15, BLUE, 'center')
         self.label(578, 300, '大禮堂防衛戰', 'Auditorium Defense', 42, '#31556c', 'center')
         self.label(576, 297, '大禮堂防衛戰', 'Auditorium Defense', 42, TEXT, 'center')
+        if self.choosing_drill is not None:
+            title = (('射擊訓練・選擇難度', 'Shooting difficulty') if self.choosing_drill == 'shooting'
+                     else ('走位訓練・選擇難度', 'Movement difficulty'))
+            self.label(576, 331, *title, 16, MUTED, 'center')
+            for index, (name, color) in enumerate(zip(DIFFICULTIES, (GREEN, BLUE, RED))):
+                self.button(364 + index * 144, 349, 136, 44, name,
+                            lambda level=index: self.start_training(self.choosing_drill, level),
+                            color, True, size=15)
+            self.button(499, 401, 154, 32, ('返回', 'Back'), self.choose_training,
+                        size=12, hotkey='Esc')
+            return
+        if self.choosing_training:
+            self.label(576, 331, '選擇訓練項目', 'Select a training drill', 16, MUTED, 'center')
+            options = (
+                (('射擊訓練', 'Shooting'), self.choose_shooting_difficulty, RED),
+                (('走位訓練', 'Movement'), self.choose_movement_difficulty, BLUE),
+                (('自由訓練', 'Free training'), self.start_training, GREEN),
+            )
+            for index, (title, action, color) in enumerate(options):
+                self.button(364 + 144 * index, 349, 136, 44, title, action, color, True, size=15)
+            self.button(499, 401, 154, 32, ('返回', 'Back'), self.back_to_mode_selection,
+                        size=12, hotkey='Esc')
+            return
         if self.choosing_difficulty:
             self.label(576, 331, '普通五波，困難八波並迎戰兩次 Boss。',
                        'Normal: 5 waves. Hard: 8 waves and two boss fights.',
@@ -2639,7 +2790,7 @@ class Interface:
         self.button(508, 349, 136, 44, ('無限模式', 'Endless mode'),
                     self.start_endless, RED, True, size=15)
         self.button(652, 349, 136, 44, ('訓練場', 'Training ground'),
-                    self.start_training, GREEN, True, size=15)
+                    self.choose_training, GREEN, True, size=15)
         self.button(364, 401, 100, 32, ('操作說明', 'Controls'), self.help,
                     size=13, hotkey='H')
         self.button(470, 401, 114, 32, ('手把手教學', 'Guided tutorial'),
@@ -3165,6 +3316,28 @@ class Interface:
         self.label(721, top + 248, '禮堂維修次數', 'Auditorium repairs', 15, GREEN)
         self.text(957, top + 248, f'{stats.repairs:,}', 16, GREEN, 'e')
 
+    def draw_training_result(self):
+        drill = self.drill
+        self.canvas.translucent_rect(0, 0, WIDTH, HEIGHT, BG, 145)
+        self.overlay(314, 202, 524, 302)
+        title = ('訓練完成', 'Training complete') if drill.completed else ('訓練失敗', 'Training failed')
+        self.label(576, 248, *title, 30, GREEN if drill.completed else RED, 'center')
+        hits = self.game.kills
+        score = drill.result_score(hits)
+        self.label(576, 300, f'分數 {score}/100', f'Score {score}/100', 26, GOLD, 'center')
+        if drill.kind == 'shooting':
+            accuracy = f'{drill.accuracy(hits):.1%}'
+            self.label(576, 344, f'命中率 {accuracy}（{hits}/{drill.shots_fired}）',
+                       f'Accuracy {accuracy} ({hits}/{drill.shots_fired})', 16, TEXT, 'center')
+            self.label(576, 372, f'耗時 {drill.elapsed:.1f} 秒',
+                       f'Time {drill.elapsed:.1f} seconds', 16, TEXT, 'center')
+        else:
+            self.label(576, 350, f'被打中 {drill.hits_taken} 次',
+                       f'Hits taken {drill.hits_taken}', 17, TEXT, 'center')
+        self.button(350, 421, 216, 44, ('再練一次', 'Retry'), self.restart,
+                    BLUE, True, hotkey='R')
+        self.button(586, 421, 216, 44, ('返回訓練選單', 'Training menu'), self.choose_training)
+
     def draw_result(self, victory, offset=0):
         game = self.game
         endless_mode = game.mode == 'endless'
@@ -3586,12 +3759,14 @@ class Interface:
         if placement_pointer is not None:
             self.draw_developer_ghost(placement_pointer)
         # Keep the upper edge clear if the defender fell under the minimap or boss bars.
-        if game.phase not in ('loss', 'score_entry'):
+        if self.drill is None and game.phase not in ('loss', 'score_entry'):
             self.draw_endless_minimap()
             self.draw_boss_bar()
         self.draw_opening()
         self.draw_side()
         self.draw_crosshair()
+        if self.drill is not None:
+            return
         self.draw_tutorial_hint()
         self.draw_pad_unlock_tooltip()
         if game.phase in ('combat', 'prepare'):
@@ -3687,6 +3862,8 @@ class Interface:
             self.label(576, 454, f'Esc 繼續  ·  Tab 選擇  ·  Enter 確認  ·  M 音效：{sound_zh}',
                        f'Esc Resume  ·  Tab Select  ·  Enter Confirm  ·  M Sound: {sound_en}',
                        13, MUTED, 'center')
+        elif game.phase == 'training_result':
+            self.draw_training_result()
         elif game.phase == 'win':
             self.draw_result(True)
         elif game.phase == 'loss':

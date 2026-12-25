@@ -61,20 +61,7 @@ def draw_weather(draw, game, camera):
     x, y, w, h = FIELD
     t = game.elapsed
     if game.event == 'fog':
-        import pygame as pg
-        # Draw low-resolution feathered openings in a translucent mist layer.
-        layer = pg.Surface((w // 3, h // 3), pg.SRCALPHA)
-        layer.fill((178, 202, 212, 162))
-        openings = []
-        for point, reach in ((game.base, FOG_BASE), ((game.player_x, game.player_y), FOG_PLAYER)):
-            px, py = camera.to_screen(*point)
-            openings.append(((round((px - x) / 3), round((py - y) / 3)), reach))
-        # Paint both openings at each opacity so their overlap stays clear.
-        for i in range(16):
-            for center, reach in openings:
-                radius = round(reach * camera.scale * (1.2 - i * 0.035) / 3)
-                pg.draw.circle(layer, (178, 202, 212, 150 - i * 10), center, radius)
-        draw.pixel_effect(layer, x, y, w, h)
+        draw_fog(draw, camera, ((game.base, FOG_BASE), ((game.player_x, game.player_y), FOG_PLAYER)))
     elif game.event == 'rain':
         draw.translucent_rect(*FIELD, '#274670', 64)
         for i in range(125):
@@ -96,3 +83,22 @@ def draw_weather(draw, game, camera):
             px = x + (i * 137 + 10 * sin(t * 2 + i)) % w
             py = y + (i * 251 - t * (28 + i % 4 * 14)) % h
             draw.rect(px, py, 3, 3, '#ccff7a')
+
+
+def draw_fog(draw, camera, clearings, *, opacity=162):
+    import pygame as pg
+
+    x, y, w, h = FIELD
+    layer = pg.Surface((w // 3, h // 3), pg.SRCALPHA)
+    layer.fill((178, 202, 212, opacity))
+    openings = []
+    for point, reach in clearings:
+        px, py = camera.to_screen(*point)
+        openings.append(((round((px - x) / 3), round((py - y) / 3)), reach))
+    # Paint all openings at each opacity so their overlap stays clear.
+    for index in range(16):
+        alpha = round((150 - index * 10) * opacity / 162)
+        for center, reach in openings:
+            radius = round(reach * camera.scale * (1.2 - index * 0.035) / 3)
+            pg.draw.circle(layer, (178, 202, 212, alpha), center, radius)
+    draw.pixel_effect(layer, x, y, w, h)
