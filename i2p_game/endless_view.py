@@ -184,9 +184,9 @@ def _draw_minimap(canvas, bounds, view, field, player, base, enemies, bosses, dr
         return (chart_left + (point[0] - left) * scale,
                 chart_top + (point[1] - top) * scale)
 
-    def diamond(cx, cy, radius, color):
+    def diamond(cx, cy, radius, color, *, outline=None):
         canvas.polygon(((cx, cy - radius), (cx + radius, cy), (cx, cy + radius),
-                        (cx - radius, cy)), color)
+                        (cx - radius, cy)), color, outline=outline)
 
     if opacity is None:
         canvas.rect(x, y, width, height, '#10262d')
@@ -201,7 +201,7 @@ def _draw_minimap(canvas, bounds, view, field, player, base, enemies, bosses, dr
         canvas.rect(chart_left, chart_top, chart_width, chart_height, '#31463d')
     else:
         canvas.translucent_rect(chart_left, chart_top, chart_width, chart_height, '#31463d', opacity)
-    diamond(*marker(base), 5, '#9fe58d')
+    diamond(*marker(base), 5, '#9fe58d', outline='#000000')
     px, py = marker(player)
     canvas.rect(px - 3, py - 3, 7, 7, '#b8efff', outline='#000000')
     parts_color = '#ffd181'
@@ -211,19 +211,13 @@ def _draw_minimap(canvas, bounds, view, field, player, base, enemies, bosses, dr
             continue
         dx, dy = marker((drop.x, drop.y))
         color = '#ff697c' if drop.snack else energy_color if drop.energy else parts_color
-        canvas.rect(dx - 2, dy - 2, 4, 4, color)
-    enemy_color = '#f2a65a'
-    for enemy in enemies:
-        ex, ey = marker(enemy)
-        ex = min(max(ex, chart_left + 2), chart_left + chart_width - 2)
-        ey = min(max(ey, chart_top + 2), chart_top + chart_height - 2)
-        canvas.circle(ex, ey, 2, enemy_color)
-    boss_color = '#ff716b'
-    for boss in bosses:
-        bx, by = marker(boss)
-        bx = min(max(bx, chart_left + 3), chart_left + chart_width - 3)
-        by = min(max(by, chart_top + 3), chart_top + chart_height - 3)
-        diamond(bx, by, 4, boss_color)
+        canvas.circle(dx, dy, 1, color)
+    for points, radius in ((enemies, 2), (bosses, 4)):
+        for point in points:
+            ex, ey = marker(point)
+            ex = min(max(ex, chart_left + radius), chart_left + chart_width - radius)
+            ey = min(max(ey, chart_top + radius), chart_top + chart_height - radius)
+            canvas.circle(ex, ey, radius, '#ff3535')
     view_left, view_top, view_width, view_height = view
     a = marker((view_left, view_top))
     b = marker((view_left + view_width, view_top))

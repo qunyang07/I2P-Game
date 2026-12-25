@@ -7,6 +7,7 @@ from textwrap import wrap
 from time import monotonic
 
 from . import elite_fx, endless, late_waves, relic_fx, relic_view, wave_events
+from .artwork import SPRITE_SIZES
 from .boss_fx import club_strength, draw_club_trail, draw_crack_wave, draw_orbit_egg
 from .boss_walk import frame_at
 from .canvas import PygameCanvas
@@ -1731,6 +1732,9 @@ class Interface:
         ]
         for attack in shark_attacks:
             draw_shark_attack(draw, attack)
+        # Keep loot readable at full zoom-out while drawing it below actors.
+        zoom = self.battle_camera.scale if self.battle_camera is not None else 1.0
+        loot_scale = max(1.0, 0.9 / zoom)
         for drop in game.drops:
             if camera is not None and not camera.contains(drop.x, drop.y, margin=48):
                 continue
@@ -1747,9 +1751,13 @@ class Interface:
                     draw.rect(spark_x - 2, spark_y, 5, 1, glint)
                     draw.rect(spark_x, spark_y - 2, 1, 5, glint)
             if drop.snack:
-                draw.sprite('snack', x, y + 11)
+                if loot_scale > 1:
+                    width, height = SPRITE_SIZES['snack']
+                    draw.effect_image('snack', x, y, width * loot_scale, height * loot_scale)
+                else:
+                    draw.sprite('snack', x, y + 11)
             else:
-                draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15)
+                draw_resource_icon(draw, x, y, energy=drop.energy, scale=1.15 * loot_scale)
         if game.phase == 'prepare':
             index = self.prepare_focused_pad
             tower = game.towers[index]
@@ -2408,7 +2416,8 @@ class Interface:
         if game.phase == 'prepare':
             self.prepare_defense_button_start = len(self.buttons)
         hovered_defense = None
-        if game.phase == 'prepare' and self.focused_button_index is not None:
+        if (game.phase == 'prepare' and self.prepare_focus_area != 'pad'
+                and self.focused_button_index is not None):
             self.reveal_defense(self.focused_button_index - self.prepare_defense_button_start)
         left, top, width, height = DEFENSE_LIST
         self.canvas.rect(left, top, width, height, DEFENSE_LIST_FILL)

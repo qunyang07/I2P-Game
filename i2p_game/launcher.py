@@ -195,6 +195,8 @@ def make_sniper_reticle(pygame, color):
 
 
 def run_pygame(pygame, *, chinese=True):
+    # Let SDL deliver the click that activates an unfocused game window.
+    os.environ['SDL_MOUSE_FOCUS_CLICKTHROUGH'] = '1'
     pygame.display.init()
     pygame.font.init()
     try:
@@ -217,9 +219,11 @@ def run_pygame(pygame, *, chinese=True):
         pygame.key.stop_text_input()
         text_input_rect = None
         window_focused = True
-        pointer_visible = True
         arrow = make_crystal_arrow(pygame)
         reticles = {color: make_sniper_reticle(pygame, color) for color in ('#101010', '#e51c2c')}
+        interface.draw()
+        interface.canvas.present()
+        pygame.display.flip()
         previous = perf_counter()
         while True:
             now = perf_counter()
@@ -259,8 +263,11 @@ def run_pygame(pygame, *, chinese=True):
                     interface.score_text_input(event.text)
                 elif event.type == pygame.TEXTEDITING and window_focused:
                     interface.score_text_editing(event.text)
-                elif (event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3)
-                      and window_focused):
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
+                    # The activation click can be queued before WINDOWFOCUSGAINED.
+                    if not window_focused:
+                        window_focused = True
+                        interface.focus_gained()
                     scale = interface.canvas.display_scale()
                     interface.click(event.pos[0] / scale, event.pos[1] / scale,
                                     right=event.button == 3)
@@ -272,6 +279,7 @@ def run_pygame(pygame, *, chinese=True):
                     scale = interface.canvas.display_scale()
                     interface.release_pointer(event.pos[0] / scale, event.pos[1] / scale)
                 elif event.type == pygame.WINDOWFOCUSLOST:
+                    pygame.mouse.set_visible(True)
                     window_focused = False
                     interface.focus_lost()
                     for key in windows_keys:
@@ -326,11 +334,11 @@ def run_pygame(pygame, *, chinese=True):
             draw_arrow = hovered and use_crystal_pointer(interface)
             draw_reticle = hovered and not draw_arrow and interface.endless_aim(*interface.pointer) is not None
             show_pointer = not (draw_arrow or draw_reticle)
-            if pointer_visible != show_pointer:
-                pointer_visible = show_pointer
-                pygame.mouse.set_visible(pointer_visible)
             interface.draw()
             interface.canvas.present()
+            # SDL can restore cursor visibility during a window or display transition.
+            # Refresh it just before drawing the software cursor.
+            pygame.mouse.set_visible(show_pointer)
             if draw_arrow:
                 screen.blit(arrow, (mouse_x, mouse_y), special_flags=pygame.BLEND_PREMULTIPLIED)
             elif draw_reticle:

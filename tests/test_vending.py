@@ -232,6 +232,22 @@ class DefenseMenuTests(unittest.TestCase):
         ui.key_down('enter')
         self.assertEqual(ui.game.towers[1].kind, VENDING-1)
 
+    def test_clicking_a_pad_keeps_the_list_offset_until_keyboard_navigation(self):
+        ui = self.ui
+        ui.drawn_phase = 'prepare'
+        ui.scroll_defenses(DEFENSE_SCROLL_LIMIT, immediate=True)
+        ui.draw_preparation()
+        ui.click(*ui.endless_camera().to_screen(*ui.game.pads[1]))
+        self.assertEqual(ui.game.selected_pad, 1)
+        ui.buttons.clear()
+        ui.draw_preparation()
+        ui.tick(0.05)
+        self.assertEqual(ui.defense_scroll, DEFENSE_SCROLL_LIMIT)
+        ui.key_down('down')
+        ui.buttons.clear()
+        ui.draw_preparation()
+        self.assertEqual(ui.defense_scroll_target, 0)
+
     def test_drag_rows_without_building_and_clip_mouse_targets(self):
         ui = self.ui
         ui.drawn_phase = 'prepare'
