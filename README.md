@@ -1,6 +1,6 @@
 # Auditorium Defense
 
-A bilingual defense game set at the NTHU Auditorium. Protect the auditorium, collect parts and energy, and build defenses between waves. The main menu offers **Standard** and **Endless** modes, plus a guided tutorial, controls, and an encyclopedia.
+A bilingual defense game set at the NTHU Auditorium. Protect the auditorium, collect parts and energy, and build defenses between waves. The main menu offers **Standard**, **Endless**, and **Training ground**, plus a guided tutorial, controls, and an encyclopedia.
 
 ## Run
 
@@ -26,6 +26,7 @@ Open the guided tutorial to practice movement, melee, collecting drops, building
 
 ## Game modes
 
+- **Training ground** uses the Endless field and opens with 100 parts, 100 energy, and invincibility enabled. Press **F3** to open or close its controls. Build during preparation, or set a wave and close the panel to start the fight. Select **Free practice** to fight only the enemies you place. Select an enemy, press **Place**, click the field, then close the panel to resume. Defeating the last enemy returns you to preparation with your defenses intact. **Back to prep** also lets you end the drill early. Press **F3** to run another drill or **Backspace** to start a wave. Training runs do not qualify for the leaderboard.
 - **Standard · Normal** has five waves and a final Boss encounter. Both Standard difficulties switch to a night backdrop with occasional lightning from wave 4. The night bonuses below apply only to Endless events.
 - **Standard · Hard** has eight waves, with Tung Tung Tung Sahur on wave 5 and Tralalero Tralala on wave 8. It adds two purchasable build sites and makes enemies more dangerous.
 - **Endless** starts with a preparation phase, 18 parts, and 8 energy. The camera follows the defender across a 1312 × 912 map. The minimap shows the defender, the auditorium, enemies, and resource drops. Red diamonds mark live Bosses. There are 32 build sites, including 12 unlocked inner sites, 16 purchasable middle-ring sites, and 4 purchasable sites beyond the middle ring, one toward each map corner. The pixel-art scenery thins out from the center into open grass in both palettes.

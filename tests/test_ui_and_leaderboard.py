@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from i2p_game.artwork import TITLE_BACKGROUND
+from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT
+from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME
 from i2p_game.interface import Interface
 from i2p_game.leaderboard import (
     LEADERBOARD_LIMIT, SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable,
@@ -40,6 +42,83 @@ class TitleBackgroundTests(unittest.TestCase):
         ui.title()
         ui.draw()
         ui.canvas.title_background.assert_called_once_with()
+
+
+class TrainingGroundTests(unittest.TestCase):
+    def test_main_menu_opens_training_and_restart_keeps_it_unranked(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.draw()
+        ui.key_down('right')
+        ui.key_up('right')
+        ui.key_down('right')
+        ui.key_up('right')
+        ui.key_down('enter')
+        self.assertTrue(ui.training)
+        self.assertTrue(ui.developer_open)
+        self.assertTrue(ui.game.dev_invincible)
+        self.assertEqual((ui.game.parts, ui.game.energy), (100, 100))
+        self.assertFalse(ui.can_record_score)
+
+        ui.restart()
+        self.assertTrue(ui.training)
+        self.assertTrue(ui.developer_open)
+        self.assertFalse(ui.can_record_score)
+        ui.start_endless()
+        self.assertFalse(ui.training)
+        self.assertFalse(ui.game.dev_invincible)
+        self.assertTrue(ui.can_record_score)
+
+    def test_free_practice_uses_placed_enemies_and_preserves_defenses(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training()
+        game = ui.game
+        game.build(0)
+        tower = game.towers[0]
+        ui.toggle_training_practice()
+        self.assertTrue(game.free_practice)
+        ui.set_developer_open(False)
+        ui.tick(0.05)
+        self.assertEqual(game.phase, 'combat')
+        self.assertFalse(game.enemies)
+        self.assertTrue(game.dev_place_enemy(0, 350, 280))
+        self.assertTrue(game.dev_place_enemy(0, 650, 280))
+        game.enemies[0].hp = 0
+        ui.tick(0.05)
+        self.assertEqual((game.phase, game.kills, game.endless_cleared), ('combat', 1, 0))
+        game.enemies[0].hp = 0
+        ui.tick(0.05)
+        self.assertFalse(game.enemies)
+        self.assertEqual((game.phase, game.kills, game.endless_cleared), ('prepare', 2, 0))
+        self.assertIn('F3', game.notice[1])
+        self.assertIn('Backspace', game.notice[1])
+        self.assertFalse(game.free_practice)
+        self.assertIs(game.towers[0], tower)
+        ui.start_next_wave()
+        self.assertEqual((game.phase, game.wave, game.spawned), ('combat', 0, 0))
+        ui.developer_set_wave(9)
+        self.assertEqual((game.wave, game.spawned), (9, 0))
+        self.assertFalse(ui.can_record_score)
+
+    def test_boss_practice_finishes_after_relic_and_level_up(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training()
+        ui.toggle_training_practice()
+        ui.set_developer_open(False)
+        game = ui.game
+        self.assertTrue(game.dev_place_enemy(BOSS_KIND, 350, 280))
+        game.xp = game.next_xp - 1
+        for phase in range(BOSS_PHASE_COUNT):
+            game.enemies[0].hp = 0
+            game.update(BOSS_NOTICE_TIME if phase else 0.01, 0, 0)
+            self.assertEqual(game.phase, 'combat')
+        game.update(BOSS_DEATH_TIME, 0, 0)
+        self.assertEqual(game.phase, 'relic')
+        self.assertTrue(game.relics.choose(game, 0))
+        self.assertEqual(game.phase, 'upgrade')
+        self.assertTrue(game.choose_upgrade(0))
+        self.assertEqual(game.phase, 'prepare')
+        self.assertFalse(game.free_practice)
+        self.assertEqual((game.stats.bosses, game.endless_cleared), (1, 0))
 
 
 class MouseCombatTests(unittest.TestCase):
