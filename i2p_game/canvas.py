@@ -869,7 +869,8 @@ class PygameCanvas:
         face_inset = max(edge_inset + 1, round((rim + 1) * scale))
 
         def paint(color, x, y, w, h):
-            self.screen.fill(color, (x * quantum, y * quantum, w * quantum, h * quantum))
+            # Clip the rectangle without shifting its origin as it enters the screen.
+            self.pg.draw.rect(self.screen, color, (x * quantum, y * quantum, w * quantum, h * quantum))
 
         def box(color, inset):
             width, height = w - 2 * inset, h - 2 * inset

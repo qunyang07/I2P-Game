@@ -269,6 +269,28 @@ class SceneTests(unittest.TestCase):
         self.assertGreater(heights[2], 0)
         self.assertEqual(result_offset(LOSS_END), 0)
 
+    def test_result_frame_entering_from_above_is_clipped_in_place(self):
+        draw = PygameCanvas.__new__(PygameCanvas)
+        draw.pg = pygame
+        draw.screen = pygame.Surface((400, 300))
+        draw.display = draw.screen
+        style = ('#172533', '#587575', '#09151c', '#46515c', 8, 4)
+        for scale in (2, 2.5, 3):
+            draw.scale = scale
+            with self.subTest(scale=scale):
+                rect = (16, 16, 104, 64)
+                draw.screen.fill('black')
+                draw.draw_pixel_frame(rect, *style)
+                reference = draw.screen.copy()
+                for offset in (-104, -72, -48, -24):
+                    draw.screen.fill('black')
+                    x, y, width, height = rect
+                    draw.draw_pixel_frame((x, y + offset, width, height), *style)
+                    expected = pygame.Surface(draw.screen.get_size())
+                    expected.blit(reference, (0, round(offset * scale)))
+                    self.assertEqual(pygame.image.tobytes(draw.screen, 'RGB'),
+                                     pygame.image.tobytes(expected, 'RGB'), offset)
+
     def test_endless_loss_pans_then_allows_score_entry_and_restart_without_replay(self):
         ui, game = self.ui, self.game
         ui.start_endless()
