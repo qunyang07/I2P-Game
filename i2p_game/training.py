@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from math import cos, hypot, sin, tau
 
-from .config import FIELD, PLAYER_RADIUS
+from .config import FIELD, PLAYER_PROJECTILE_HIT_RADIUS, PLAYER_RADIUS
 from .endless_view import Camera
 from .models import Enemy, Projectile
 from .scoring import MAX_SCORE
@@ -11,24 +11,28 @@ from .scoring import MAX_SCORE
 
 DIFFICULTIES = (('簡單', 'Easy'), ('普通', 'Normal'), ('困難', 'Hard'))
 
-# Distances cover close, medium, and long shots in each difficulty.
+# Normalized positions distribute close and distant targets across the starting view.
 TARGET_OFFSETS = (
-    (80, -46), (-118, 52), (156, 82), (-212, -115),
-    (254, -70), (-303, 79), (324, 109), (-348, -64),
+    (0.16, -0.18), (-0.72, -0.68), (0.73, 0.74), (-0.80, 0.64),
+    (0.80, -0.69), (-0.44, 0.19), (0.39, 0.36), (-0.13, -0.72),
 )
+PATROL_OFFSETS = ((82, 0), (60, -57), (0, 72), (61, 54))
+PATROL_SPEED = (0, 105, 150)
 SHOOTING_WAVES = (5, 6, 8)
 SHOOTING_SECONDS = (22, 18, 16)
 SURVIVAL_SECONDS = (20, 30, 40)
 BARRAGE_INTERVAL = (3.3, 1.85, 0.78)
 CHASER_INTERVAL = (2.5, 1.6, 0.85)
 MAX_CHASERS = 2
-CHARGE_SPEED = (115, 155, 195)
+CHASER_SPEED_RATIO = (0.48, 0.65, 0.80)
 CHASER_LIFETIME = (4.0, 5.0, 6.0)
 BULLET_SPEED = (185, 245, 310)
-BULLET_WARNING = (0.85, 0.65, 0.50)
-FAN_WARNING = (1.20, 1.35, 1.50)
+BULLET_WARNING = (1.275, 0.975, 0.75)
+FAN_WARNING = (1.80, 2.025, 2.25)
 HAZARD_DAMAGE = (20, 27, 34)
 BULLET_DISTANCE = 350
+WALL_BULLET_RADIUS = 8
+MIN_WALL_LANE_SPACING = 2 * (PLAYER_PROJECTILE_HIT_RADIUS + WALL_BULLET_RADIUS) + 16
 # Each pattern lists (angle in radians, delay after the warning) per shot.
 SINGLE_SHOT = ((0.0, 0.0),)
 DOUBLE_SHOT = ((-0.13, 0.0), (0.13, 0.0))
@@ -58,11 +62,21 @@ class QueuedShot:
 
 
 @dataclass
+class PatrolTarget:
+    enemy: Enemy
+    start: tuple[float, float]
+    end: tuple[float, float]
+    distance: float
+
+
+@dataclass
 class WanderingTarget:
     enemy: Enemy
     origin: tuple[float, float]
     goal: tuple[float, float]
+    bounds: tuple[int, int, int, int]
     change_in: float = 0.0
+    speed: float = 0.0
 
 
 @dataclass
@@ -78,7 +92,7 @@ class TrainingDrill:
     completed: bool = False
     shots_fired: int = 0
     hits_taken: int = 0
-    target_paths: list[tuple[Enemy, float, float, int]] = field(default_factory=list)
+    target_paths: list[PatrolTarget] = field(default_factory=list)
     wandering_targets: list[WanderingTarget] = field(default_factory=list)
     chaser_time_left: dict[int, float] = field(default_factory=dict)
     queued_shots: list[QueuedShot] = field(default_factory=list)
@@ -109,20 +123,34 @@ class TrainingDrill:
         self.target_paths.clear()
         self.wandering_targets.clear()
         count = self.target_count(self.wave)
-        direction = -1 if self.wave % 2 == 0 else 1
-        # Keep at least one target from each distance band in every wave.
-        offsets = (TARGET_OFFSETS[0], TARGET_OFFSETS[3], TARGET_OFFSETS[-1],
-                   *(TARGET_OFFSETS[i] for i in (1, 2, 4, 5, 6)))
-        for index, (dx, dy) in enumerate(offsets[:count]):
-            target = game.new_regular_enemy(1, game.player_x + dx * direction, game.player_y + dy)
+        bounds = Camera.follow(FIELD, game.field, game.player_x, game.player_y).bounds
+        left, top, width, height = bounds
+        flip_x = -1 if self.wave % 2 == 0 else 1
+        flip_y = -1 if (self.wave - 1) % 4 >= 2 else 1
+        for index, (dx, dy) in enumerate(TARGET_OFFSETS[:count]):
+            small_bear = index % 3 != 0 or index == count - 1
+            x = left + width * (1 + flip_x * dx) / 2
+            y = top + height * (1 + flip_y * dy) / 2
+            target = game.new_regular_enemy(1 if small_bear else 0, x, y)
             target.hp = target.max_hp = game.damage
             game.enemies.append(target)
-            if self.difficulty and index % 3 == 1:
-                point = target.x, target.y
-                self.wandering_targets.append(WanderingTarget(target, point, point))
-            else:
-                pattern = (self.wave - 1 + index) % 4
-                self.target_paths.append((target, target.x, target.y, pattern))
+            if self.difficulty and small_bear:
+                self.wandering_targets.append(WanderingTarget(target, (x, y), (x, y), bounds))
+            elif self.difficulty:
+                ox, oy = PATROL_OFFSETS[(self.wave - 1 + index) % len(PATROL_OFFSETS)]
+                start = self.target_point(bounds, target, x - ox, y - oy)
+                end = self.target_point(bounds, target, x + ox, y + oy)
+                target.x = (start[0] + end[0]) / 2
+                target.y = (start[1] + end[1]) / 2
+                self.target_paths.append(PatrolTarget(target, start, end,
+                                                      hypot(end[0] - start[0], end[1] - start[1]) / 2))
+
+    @staticmethod
+    def target_point(bounds, target, x, y):
+        left, top, width, height = bounds
+        margin = target.radius + 14
+        return (min(left + width - margin, max(left + margin, x)),
+                min(top + height - margin, max(top + margin, y)))
 
     def target_count(self, wave):
         return min(len(TARGET_OFFSETS), 3 + self.difficulty + (wave + 1) // 2)
@@ -163,18 +191,22 @@ class TrainingDrill:
 
     def update_targets(self, game, dt):
         if self.difficulty:
-            seconds = SHOOTING_SECONDS[self.difficulty] - self.time_left
-            for target, x, y, pattern in self.target_paths:
+            for path in self.target_paths:
+                target = path.enemy
                 if target.hp <= 0:
                     continue
-                dx, dy = self.target_offset(pattern, seconds)
-                next_x = max(game.player_x - 375, min(game.player_x + 375, x + dx))
-                travel = hypot(next_x - target.x, y + dy - target.y)
-                if next_x != target.x:
-                    target.facing_right = next_x > target.x
-                target.x, target.y = next_x, y + dy
-                target.walking = travel > dt * 5
-                target.walk_distance += travel
+                x, y = path.start
+                dx, dy = path.end[0] - x, path.end[1] - y
+                length = hypot(dx, dy)
+                step = PATROL_SPEED[self.difficulty] * dt
+                path.distance = (path.distance + step) % (2 * length)
+                outbound = path.distance < length
+                fraction = min(path.distance, 2 * length - path.distance) / length
+                target.x, target.y = x + dx * fraction, y + dy * fraction
+                if dx:
+                    target.facing_right = (dx > 0) == outbound
+                target.walking = True
+                target.walk_distance += step
             self.update_wandering_targets(game, dt)
         game.update_projectiles(dt)
         survivors = [target for target in game.enemies if target.hp > 0]
@@ -189,40 +221,31 @@ class TrainingDrill:
             self.finish(game, completed=False)
 
     def update_wandering_targets(self, game, dt):
-        speed = 95 if self.difficulty == 1 else 150
+        cruise_speed = 95 if self.difficulty == 1 else 150
         for path in self.wandering_targets:
             target = path.enemy
             if target.hp <= 0:
                 continue
             path.change_in -= dt
             if path.change_in <= 0:
-                x, y = path.origin
-                goal_x = x + game.rng.uniform(-70, 70)
-                path.goal = (max(game.player_x - 375, min(game.player_x + 375, goal_x)),
-                             y + game.rng.uniform(-65, 65))
-                path.change_in = game.rng.uniform(0.35, 1.15)
+                roll = game.rng.random()
+                if roll < 0.2:
+                    path.speed = 0
+                    path.change_in = game.rng.uniform(0.2, 0.5)
+                else:
+                    sprint = roll < 0.45
+                    path.speed = cruise_speed * (1.6 if sprint else 1.0)
+                    path.change_in = game.rng.uniform(0.25, 0.55) if sprint else game.rng.uniform(0.4, 1.15)
+                    x, y = path.origin
+                    path.goal = self.target_point(path.bounds, target, x + game.rng.uniform(-110, 110),
+                                                  y + game.rng.uniform(-95, 95))
             dx, dy = path.goal[0] - target.x, path.goal[1] - target.y
             gap = hypot(dx, dy)
             target.walking = False
-            if gap > 0:
-                game.move_enemy(target, dx, dy, gap, min(gap, speed * dt))
+            if gap > 0 and path.speed:
+                game.move_enemy(target, dx, dy, gap, min(gap, path.speed * dt))
                 if dx:
                     target.facing_right = dx > 0
-
-    def target_offset(self, pattern, seconds):
-        rate = 1.0 if self.difficulty == 1 else 1.5
-        phase = seconds * rate
-        if pattern == 0:  # Horizontal strafe.
-            return 48 * sin(2.5 * phase), 0
-        if pattern == 1:  # Diagonal strafe with a reversal.
-            offset = sin(2.1 * phase)
-            return 38 * offset, -48 * offset
-        if pattern == 2:  # Figure eight.
-            return 44 * sin(2 * phase), 35 * sin(4 * phase)
-        # Lateral dash, hold, then reverse.
-        segment = phase % 2.4
-        step = max(0.0, min(1.0, (segment % 1.2 - 0.5) / 0.5))
-        return 58 * (step if segment < 1.2 else 1 - step), 0
 
     def update_hazards(self, game, dt, dx, dy, zoom_out):
         hp_before = game.player_hp
@@ -242,6 +265,7 @@ class TrainingDrill:
             else:
                 remaining.append(shot)
         self.queued_shots = remaining
+        chase_step = game.player_speed * CHASER_SPEED_RATIO[self.difficulty] * dt
         for enemy in game.enemies:
             timer = self.chaser_time_left.get(id(enemy), CHASER_LIFETIME[self.difficulty]) - dt
             if timer <= 1e-9:
@@ -257,7 +281,7 @@ class TrainingDrill:
                 enemy.hp = 0
                 self.chaser_time_left.pop(id(enemy), None)
             else:
-                game.move_enemy(enemy, vx, vy, gap, min(gap, CHARGE_SPEED[self.difficulty] * dt))
+                game.move_enemy(enemy, vx, vy, gap, min(gap, chase_step))
         game.enemies = [enemy for enemy in game.enemies if enemy.hp > 0]
         self.chaser_wait = max(0.0, self.chaser_wait - dt)
         if self.chaser_wait == 0 and len(game.enemies) < MAX_CHASERS:
@@ -374,9 +398,10 @@ class TrainingDrill:
             camera = Camera.follow(FIELD, game.field, game.player_x, game.player_y, zoom_out)
             axis = 0 if vertical else 1
             view_start, view_size = camera.bounds[axis], camera.bounds[axis + 2]
-            position = (0.42, 0.50, 0.58)[cycle % 3]
-            gap = round(18 * (view_start + view_size * position - across_start) / across_size)
-            lanes = tuple(index / 18 for index in range(1, 18) if abs(index - gap) > 1)
+            position = (0.42, 0.50, 0.58)[cycle % 3] if vertical else 0.5
+            subdivisions = max(1, min(18, int(across_size // MIN_WALL_LANE_SPACING)))
+            gap = round(subdivisions * (view_start + view_size * position - across_start) / across_size)
+            lanes = tuple(index / subdivisions for index in range(1, subdivisions) if abs(index - gap) > 1)
         else:
             lanes = (0.3, 0.7) if self.difficulty == 0 else (0.22, 0.5, 0.78)
         for fraction in lanes:
@@ -385,7 +410,7 @@ class TrainingDrill:
             aim = (across, end) if vertical else (end, across)
             vx, vy = (0, velocity) if vertical else (velocity, 0)
             shot = Projectile(
-                *origin, vx, vy, HAZARD_DAMAGE[self.difficulty], 0, 0, radius=8,
+                *origin, vx, vy, HAZARD_DAMAGE[self.difficulty], 0, 0, radius=WALL_BULLET_RADIUS,
                 artwork=None, target_type='player', color='#ff8167',
             )
             self.queued_shots.append(QueuedShot(shot, aim, BULLET_WARNING[self.difficulty]))

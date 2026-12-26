@@ -126,8 +126,8 @@ class WorldCanvas:
     def effect_image(self, name, x, y, width, height, **style):
         self.canvas.effect_image(name, *self.screen_point(x, y), width, height, **style)
 
-    def terrain_details(self, name, x, y):
-        self.canvas.terrain_details(name, *self.screen_point(x, y))
+    def terrain_details(self, name, x, y, **options):
+        self.canvas.terrain_details(name, *self.screen_point(x, y), **options)
 
     def sprite(self, name, x, foot_y, **style):
         return self.canvas.sprite(name, *self.screen_point(x, foot_y), **style) - self.screen_origin_y

@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 import pygame
 
 from i2p_game.artwork import TITLE_BACKGROUND
-from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT, FIELD
+from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT, FIELD, PLAYER_PROJECTILE_HIT_RADIUS
 from i2p_game.endless_view import Camera
 from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME
 from i2p_game.interface import Interface, SCORE_NAME_BOUNDS
@@ -183,13 +183,60 @@ class TrainingGroundTests(unittest.TestCase):
             ui.tick(0.05)
             self.assertEqual(game.phase, 'training_result')
 
-    def test_training_patterns_vary_and_projectiles_can_miss_the_original_aim(self):
+    def test_movement_chaser_speed_scales_with_guard_speed(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        for player_speed in (120, 240, 360):
+            for difficulty, expected in enumerate((0.48, 0.65, 0.80)):
+                ui.start_training('movement', difficulty)
+                game = ui.game
+                game.player_speed = player_speed
+                enemy = game.new_regular_enemy(1, game.player_x + 200, game.player_y)
+                game.enemies.append(enemy)
+                start_x = enemy.x
+                ui.tick(0.05)
+                self.assertAlmostEqual(start_x - enemy.x, player_speed * expected * 0.05)
+
+    def test_shooting_target_types_spread_and_stay_in_the_visible_field(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())
         ui.start_training('shooting', 2)
-        paths = [tuple(ui.drill.target_offset(pattern, t) for t in (0.2, 0.6, 1.0))
-                 for pattern in range(4)]
-        self.assertEqual(len(set(paths)), 4)
-        self.assertEqual(len({path[1][1] for path in paths}), 3)
+        game, drill = ui.game, ui.drill
+        left, top, width, height = ui.endless_camera().bounds
+        self.assertEqual((width, height), FIELD[2:])
+        ui.scroll_endless_zoom(-2)
+        self.assertGreater(ui.endless_zoom_target, 0)
+        self.assertEqual({path.enemy.kind for path in drill.target_paths}, {0})
+        self.assertEqual({path.enemy.kind for path in drill.wandering_targets}, {1})
+        self.assertGreater(max(enemy.x for enemy in game.enemies) - min(enemy.x for enemy in game.enemies),
+                           width * 0.7)
+        self.assertGreater(max(enemy.y for enemy in game.enemies) - min(enemy.y for enemy in game.enemies),
+                           height * 0.68)
+        initial = [(path.enemy.x, path.enemy.y) for path in drill.target_paths]
+        ui.tick(0.05)
+        for path, (x, y) in zip(drill.target_paths, initial):
+            self.assertAlmostEqual(hypot(path.enemy.x - x, path.enemy.y - y), 150 * 0.05)
+        game.rng.seed(11)
+        speeds_seen = set()
+        for _ in range(200):
+            ui.tick(0.05)
+            speeds_seen.update(path.speed for path in drill.wandering_targets)
+            for enemy in game.enemies:
+                self.assertTrue(left + enemy.radius <= enemy.x <= left + width - enemy.radius)
+                self.assertTrue(top + enemy.radius <= enemy.y <= top + height - enemy.radius)
+        self.assertEqual(speeds_seen, {0, 150, 240})
+
+    def test_every_shooting_wave_spawns_a_small_bear_majority(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        for difficulty, waves in enumerate((5, 6, 8)):
+            ui.start_training('shooting', difficulty)
+            for _ in range(waves):
+                enemies = ui.game.enemies
+                self.assertGreater(sum(enemy.kind == 1 for enemy in enemies), len(enemies) / 2)
+                for enemy in enemies:
+                    enemy.hp = 0
+                ui.tick(0.05)
+
+    def test_aimed_barrage_can_miss_the_original_aim(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
         ui.start_training('movement')
         game = ui.game
         left, top, width, height = game.field
@@ -226,7 +273,7 @@ class TrainingGroundTests(unittest.TestCase):
         drill.spawn_barrage(game)
         self.assertEqual(len({shot.aim for shot in drill.queued_shots}), 1)
         launched = []
-        for _ in range(20):
+        for _ in range(round((BULLET_WARNING[2] + 0.5) / 0.05)):
             before = len(game.projectiles)
             ui.tick(0.05)
             if len(game.projectiles) > before:
@@ -263,11 +310,28 @@ class TrainingGroundTests(unittest.TestCase):
         drill.barrages = 2
         drill.queued_shots.clear()
         drill.spawn_barrage(game)
-        self.assertEqual(len(drill.queued_shots), 14)
         self.assertTrue(all(shot.projectile.vy == 0 for shot in drill.queued_shots))
         lanes = sorted({shot.projectile.y for shot in drill.queued_shots})
-        self.assertEqual(len(lanes), 14)
+        self.assertGreaterEqual(len(lanes), 2)
+        radius = drill.queued_shots[0].projectile.radius
+        first, second = min(zip(lanes, lanes[1:]), key=lambda pair: pair[1] - pair[0])
+        self.assertGreaterEqual(second - first, 2 * (PLAYER_PROJECTILE_HIT_RADIUS + radius) + 16)
         self.assertGreater(max(b - a for a, b in zip(lanes, lanes[1:])), 150)
+
+    def test_guard_can_fit_through_the_narrowest_horizontal_barrage_gap(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        ui.start_training('movement', 2)
+        game, drill = ui.game, ui.drill
+        drill.barrages = 2
+        drill.spawn_barrage(game)
+        shots = sorted((shot.projectile for shot in drill.queued_shots), key=lambda shot: shot.y)
+        first, second = min(zip(shots, shots[1:]), key=lambda pair: pair[1].y - pair[0].y)
+        game.player_y = (first.y + second.y) / 2
+        hp = game.player_hp
+        travel_time = abs(game.player_x - first.x) / abs(first.vx)
+        game.projectiles = [first, second]
+        game.update_projectiles(travel_time + 0.05)
+        self.assertEqual(game.player_hp, hp)
 
     def test_training_score_rewards_accuracy_speed_and_fewer_hits(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())
@@ -358,9 +422,11 @@ class TrainingGroundTests(unittest.TestCase):
             for first, second in zip(angles, angles[1:] + [angles[0] + tau]):
                 self.assertAlmostEqual(second - first, tau / count)
             drill.barrage_wait = drill.chaser_wait = 10
-            ui.tick(0.05)
+            for _ in range(int(FAN_WARNING[difficulty] / 0.05) - 1):
+                ui.tick(0.05)
             self.assertFalse(game.projectiles)
-            for _ in range(31):
+            self.assertEqual(len(drill.queued_shots), count)
+            for _ in range(3):
                 ui.tick(0.05)
             self.assertFalse(drill.queued_shots)
             self.assertTrue(game.projectiles)
@@ -610,6 +676,31 @@ class PauseNavigationTests(unittest.TestCase):
         self.assertEqual(ui.focused_button_index, 0)
         Interface.move_dialog_focus(ui, 'left')
         self.assertEqual(ui.focused_button_index, 3)
+
+
+class LanguageTests(unittest.TestCase):
+    def test_pause_language_switch_preserves_the_active_run(self):
+        canvas = Mock(chinese=True)
+        ui = Interface(canvas, leaderboard=Mock())
+        ui.start_training('movement', 2)
+        ui.draw_gameplay = Mock()
+        game, drill = ui.game, ui.drill
+        ui.tick(0.05, {'d'})
+        elapsed, position = drill.elapsed, (game.player_x, game.player_y)
+        ui.pause()
+        ui.draw()
+        ui.click(465, 198)
+        self.assertFalse(canvas.chinese)
+        self.assertEqual(ui.word('已暫停', 'Paused'), 'Paused')
+        ui.draw()
+        ui.click(465, 198)
+        self.assertTrue(canvas.chinese)
+        self.assertEqual(game.phase, 'pause')
+        self.assertIs(ui.game, game)
+        self.assertIs(ui.drill, drill)
+        self.assertEqual((drill.elapsed, (game.player_x, game.player_y)), (elapsed, position))
+        ui.click(350, 405)
+        self.assertEqual(game.phase, 'combat')
 
 
 class LeaderboardTests(unittest.TestCase):

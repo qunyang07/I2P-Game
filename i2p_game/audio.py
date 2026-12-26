@@ -11,6 +11,7 @@ PAUSED_MUSIC = 0.4  # Share of the volume kept behind the pause menu.
 MUSIC_FADE = 0.8  # Seconds for a full change in volume.
 CHANNELS = 20
 RESERVED = 4  # Kept free for the cues a crowded fight must never drown out.
+MENU_CHANNEL = RESERVED
 # Volume and the shortest gap between repeats, in seconds.
 CUES = {
     'shoot': (0.22, 0.07),
@@ -37,7 +38,7 @@ class SoundBank:
     def __init__(self, mixer):
         self.mixer = mixer
         mixer.set_num_channels(CHANNELS)
-        mixer.set_reserved(RESERVED)
+        mixer.set_reserved(RESERVED + 1)
         self.rng = Random()
         self.waits = {}
         self.paused = False
@@ -64,21 +65,28 @@ class SoundBank:
             self.music_level += max(-step, min(step, goal - self.music_level))
             self.mixer.music.set_volume(self.music_level)
 
-    def update(self, dt, cues, *, paused=False, muted=False, focused=True):
-        """Hold every sound while the game is paused, otherwise play this frame's cues."""
-        self.update_music(dt, paused=paused, muted=muted, focused=focused)
+    def update(self, dt, cues, *, paused=False, muted=False, focused=True, music_muted=None):
+        """Keep gameplay effects paused while allowing menu clicks."""
+        self.update_music(dt, paused=paused, muted=muted if music_muted is None else music_muted,
+                          focused=focused)
         if paused != self.paused:
             self.paused = paused
             (self.mixer.pause if paused else self.mixer.unpause)()
+            if paused:
+                self.mixer.Channel(MENU_CHANNEL).unpause()
         self.waits = {cue: left - dt for cue, left in self.waits.items() if left > dt}
-        if paused or muted:
+        if muted:
             return
         for cue in CUES:
+            if paused and cue != 'menu_click':
+                continue
             if cue in cues and cue not in self.waits and self.takes[cue]:
                 self.play(cue)
 
     def play(self, cue):
-        if cue in PRIORITY:
+        if cue == 'menu_click':
+            channel = self.mixer.Channel(MENU_CHANNEL)
+        elif cue in PRIORITY:
             channels = [self.mixer.Channel(index) for index in range(RESERVED)]
             channel = next((item for item in channels if not item.get_busy()), channels[0])
         else:

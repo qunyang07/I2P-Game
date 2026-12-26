@@ -597,7 +597,7 @@ class PygameCanvas:
         center = round(x * self.scale), round(y * self.scale)
         self.screen.blit(image, image.get_rect(center=center))
 
-    def terrain_details(self, name, x, y):
+    def terrain_details(self, name, x, y, *, crop=None):
         if name not in self.terrain_layers:
             if self.terrain_mask is None:
                 day = self.source_art['field1']
@@ -609,7 +609,8 @@ class PygameCanvas:
             layer = self.source_art[name].copy()
             layer.blit(self.terrain_mask, (0, 0), special_flags=self.pg.BLEND_RGBA_MULT)
             self.terrain_layers[name] = self.pg.transform.scale(layer, self.art[name].get_size())
-        self.screen.blit(self.terrain_layers[name], (int(x * self.scale), int(y * self.scale)))
+        area = None if crop is None else tuple(round(value * self.scale) for value in crop)
+        self.screen.blit(self.terrain_layers[name], (int(x * self.scale), int(y * self.scale)), area)
 
     def portrait(self, name, x, y, size):
         key = name, size
@@ -1219,7 +1220,7 @@ class TkCanvas:
             pygame.image.save(image, data, 'effect.png')
             return PhotoImage(master=self.canvas, data=data.getvalue(), format='png')
 
-    def terrain_details(self, name, x, y):
+    def terrain_details(self, name, x, y, *, crop=None):
         if name not in self.terrain_layers:
             source = self.art[name]
             width, height = source.width(), source.height()
@@ -1241,7 +1242,17 @@ class TkCanvas:
                                 '-to', start - offset, row)
                     start = self.terrain_mask.find(b'\xff', end, stop)
             self.terrain_layers[name] = art
-        self.canvas.create_image(x, y, image=self.terrain_layers[name], anchor='nw')
+        image = self.terrain_layers[name]
+        if crop is not None:
+            key = name, crop
+            if key not in self.terrain_layers:
+                left, top, width, height = crop
+                detail = self._new_photo(width, height)
+                detail.tk.call(str(detail), 'copy', str(image), '-from',
+                               left, top, left + width, top + height)
+                self.terrain_layers[key] = detail
+            image = self.terrain_layers[key]
+        self.canvas.create_image(x, y, image=image, anchor='nw')
 
     def _fit_cropped_photo(self, source, box, size):
         width, height = size

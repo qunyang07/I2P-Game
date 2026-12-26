@@ -1,7 +1,7 @@
 """Input handling and game screen drawing."""
 
 from contextlib import nullcontext
-from math import ceil, cos, exp, pi, sin
+from math import ceil, cos, exp, hypot, pi, sin
 from re import split
 from textwrap import wrap
 from time import monotonic
@@ -61,6 +61,11 @@ for dy in range(-SNIPER_RETICLE_RADIUS, SNIPER_RETICLE_RADIUS + 1):
         elif not marked and start is not None:
             SNIPER_RETICLE_ROWS.append((dy, start, dx - start))
             start = None
+
+MENU_SHORTCUT_CENTERS = (391, 465, 539, 613, 687, 761)
+TITLE_SHORTCUT_Y = 175
+PAUSE_SHORTCUT_Y = 167
+MENU_SHORTCUT_SIZE = 62
 
 LEADERBOARD_TABS = (
     ('endless', ('無限模式', 'Endless')),
@@ -124,6 +129,8 @@ class Interface:
         self.melee_sound = melee_sound
         self.sound_bank = sounds
         self.muted = False
+        self.music_muted = False
+        self.button_click_pending = False
         self.training = False
         self.choosing_training = False
         self.drill = None
@@ -208,6 +215,9 @@ class Interface:
         self.developer_enemy_kind = 0
         self.developer_resource_step = DEVELOPER_RESOURCE_STEPS[0]
         self.developer_buttons = ()
+
+    def toggle_language(self):
+        self.canvas.chinese = not self.canvas.chinese
 
     def word(self, chinese, english):
         return chinese if self.canvas.chinese else english
@@ -349,7 +359,7 @@ class Interface:
         return x
 
     def button_surface(self, bounds, accent=BLUE, primary=False,
-                       selected_outline=False, hover_fill=True, *, fill_color=FRAME_INSET):
+                       selected_outline=False, hover_fill=True, *, fill_color=FRAME_INSET, rim=3):
         index = len(self.buttons)
         focused = index == self.focused_button_index
         if (self.game.phase == 'prepare' and self.prepare_focus_area == 'pad'
@@ -370,7 +380,7 @@ class Interface:
             FRAME_EDGE if primary else
             accent if hover or selected_outline else FRAME_EDGE
         )
-        self.pixel_frame(bounds, fill, outline, step=3, rim=3 if focused else 2)
+        self.pixel_frame(bounds, fill, outline, step=3, rim=rim)
         return index, focused, fill
 
     def speed_button(self, x, y, width, height):
@@ -423,15 +433,106 @@ class Interface:
         self.canvas.rect(icon_x + icon_size / 3, icon_y, icon_size / 3, icon_size, fill)
         self.buttons.append(Button(bounds, self.pause))
 
-    def poweroff_button(self, x, y, width, height):
-        bounds = (x, y, width, height)
-        _, focused, fill = self.button_surface(bounds, RED)
-        color = GOLD if focused else RED
-        cx, cy = x + width / 2, y + height / 2
-        self.canvas.circle(cx, cy + 1, 10, None, outline=color, width=3)
-        self.canvas.line((cx, cy - 12), (cx, cy - 0.1), fill, width=9)
-        self.canvas.line((cx, cy - 12), (cx, cy - 0.1), color, width=3)
-        self.buttons.append(Button(bounds, self.ask_to_quit))
+    def draw_menu_shortcut_stems(self, y):
+        size = MENU_SHORTCUT_SIZE
+        stem_top = y + size - 4
+        for cx in MENU_SHORTCUT_CENTERS:
+            self.pixel_box((cx - size // 2 + 3, y + 3, size, size), FRAME_INK, 3)
+        for cx in MENU_SHORTCUT_CENTERS:
+            self.canvas.rect(cx - 18, stem_top, 36, 17, FRAME_INK)
+            self.canvas.rect(cx - 17, stem_top, 34, 17, '#14232e')
+            self.canvas.rect(cx - 13, stem_top, 26, 17, '#243740')
+            self.canvas.rect(cx - 17, stem_top, 4, 6, '#0e1d27')
+            self.canvas.rect(cx + 13, stem_top, 4, 6, '#0e1d27')
+            self.canvas.rect(cx - 13, stem_top, 26, 6, '#1b2d37')
+
+    def draw_menu_shortcuts(self, y):
+        size = MENU_SHORTCUT_SIZE
+
+        def globe(cx, cy, color, fill):
+            self.canvas.circle(cx, cy, 13, None, outline=color, width=2)
+            angles = [step * pi / 24 for step in range(-12, 13)]
+            half_width = (12 ** 2 - 5 ** 2) ** 0.5
+            self.canvas.line((cx - 12, cy), (cx + 12, cy), color, width=1.5)
+            for direction in (-1, 1):
+                latitude = [(cx + half_width * sin(angle), cy + direction * (5 + cos(angle)))
+                            for angle in angles]
+                for start, end in zip(latitude, latitude[1:]):
+                    self.canvas.line(start, end, color, width=1.5)
+            for bend in (-7, 0, 7):
+                meridian = [(cx + bend * cos(angle), cy + 12 * sin(angle)) for angle in angles]
+                for start, end in zip(meridian, meridian[1:]):
+                    self.canvas.line(start, end, color, width=1.5)
+
+        def podium(cx, cy, color, fill):
+            for offset, height in ((-14, 15), (-4, 23), (6, 11)):
+                self.canvas.rect(cx + offset, cy + 9 - height, 8, height, color)
+            self.canvas.rect(cx - 15, cy + 11, 30, 3, color)
+
+        def book(cx, cy, color, fill):
+            pages = ((cx - 13, cy - 10), (cx - 5, cy - 10), (cx, cy - 7),
+                     (cx + 5, cy - 10), (cx + 13, cy - 10), (cx + 13, cy + 8),
+                     (cx + 5, cy + 8), (cx, cy + 11), (cx - 5, cy + 8), (cx - 13, cy + 8))
+            for start, end in zip(pages, pages[1:] + pages[:1]):
+                self.canvas.line(start, end, color, width=3)
+            self.canvas.line((cx, cy - 7), (cx, cy + 10), color, width=3)
+
+        def power(cx, cy, color, fill):
+            scale = 1.2
+            self.canvas.circle(cx, cy + scale, 9 * scale, None, outline=color, width=3 * scale)
+            top = (cx, cy - 11 * scale)
+            self.canvas.line(top, (cx, cy), fill, width=8 * scale)
+            self.canvas.line(top, (cx, cy), color, width=3 * scale)
+
+        def note(cx, cy, color, fill):
+            self.canvas.circle(cx - 5, cy + 7, 5, color)
+            self.canvas.line((cx - 1, cy + 7), (cx - 1, cy - 11), color, width=3)
+            self.canvas.line((cx - 1, cy - 11), (cx + 8, cy - 6), color, width=3)
+            if self.music_muted:
+                self.canvas.line((cx - 12, cy + 12), (cx + 11, cy - 12), RED, width=3)
+
+        def speaker(cx, cy, color, fill):
+            if self.muted:
+                self.canvas.line((cx + 4, cy - 4), (cx + 12, cy + 4), RED, width=3)
+                self.canvas.line((cx + 4, cy + 4), (cx + 12, cy - 4), RED, width=3)
+            else:
+                angles = [step * pi / 24 for step in range(-8, 9)]
+                for radius in (7, 12):
+                    outer = [(cx + 1 + radius * cos(angle), cy + radius * sin(angle))
+                             for angle in angles]
+                    inner = [(cx + 1 + (radius - 2) * cos(angle), cy + (radius - 2) * sin(angle))
+                             for angle in reversed(angles)]
+                    self.canvas.polygon(outer + inner, color)
+            self.canvas.polygon(((cx - 12, cy - 4), (cx - 7, cy - 4), (cx, cy - 10),
+                                 (cx, cy + 10), (cx - 7, cy + 4), (cx - 12, cy + 4)), color)
+
+        music_hint = (('開啟音樂', 'Enable music') if self.music_muted
+                      else ('關閉音樂', 'Mute music'))
+        sound_hint = (('開啟音效', 'Enable sound effects') if self.muted
+                      else ('關閉音效', 'Mute sound effects'))
+        shortcuts = (
+            (GOLD, podium, self.open_leaderboard, ('排行榜', 'Leaderboard')),
+            (BLUE, globe, self.toggle_language, ('切換成英文', 'Switch to 繁體中文')),
+            (GREEN, book, self.open_encyclopedia, ('圖鑑', 'Encyclopedia')),
+            (PURPLE, note, self.toggle_music, music_hint),
+            (BLUE, speaker, self.toggle_mute, sound_hint),
+            (RED, power, self.ask_to_quit, ('結束遊戲', 'Quit game')),
+        )
+        hovered_hint = focused_hint = None
+        for cx, (accent, icon, action, hint) in zip(MENU_SHORTCUT_CENTERS, shortcuts):
+            bounds = (cx - size // 2, y, size, size)
+            _, focused, fill = self.button_surface(bounds, accent, rim=4)
+            icon(cx, y + size // 2, GOLD if focused else accent, fill)
+            self.buttons.append(Button(bounds, action))
+            if focused:
+                focused_hint = cx, accent, hint
+            if inside(*self.pointer, bounds):
+                hovered_hint = cx, accent, hint
+        visible_hint = hovered_hint or focused_hint
+        if visible_hint:
+            cx, accent, hint = visible_hint
+            self.pixel_frame((cx - 74, y - 33, 148, 26), FRAME_INK, accent, step=3)
+            self.label(cx, y - 20, *hint, 13, TEXT, 'center')
 
     def cycle_game_speed(self):
         current = self.game_speeds.index(self.game_speed)
@@ -465,14 +566,17 @@ class Interface:
             self.focused_button_index = 0
             return
         neighbors = {
-            0: {'left': 2, 'right': 1, 'up': 7, 'down': 3},
-            1: {'left': 0, 'right': 2, 'up': 7, 'down': 4},
-            2: {'left': 1, 'right': 0, 'up': 7, 'down': 6},
-            3: {'left': 6, 'right': 4, 'up': 0, 'down': 0},
-            4: {'left': 3, 'right': 5, 'up': 1, 'down': 1},
-            5: {'left': 4, 'right': 6, 'up': 1, 'down': 1},
-            6: {'left': 5, 'right': 3, 'up': 2, 'down': 2},
-            7: {'left': 0, 'right': 2, 'up': 6, 'down': 2},
+            0: {'left': 2, 'right': 1, 'up': 5, 'down': 3},
+            1: {'left': 0, 'right': 2, 'up': 6, 'down': 4},
+            2: {'left': 1, 'right': 0, 'up': 10, 'down': 4},
+            3: {'left': 4, 'right': 4, 'up': 0, 'down': 0},
+            4: {'left': 3, 'right': 3, 'up': 2, 'down': 2},
+            5: {'left': 10, 'right': 6, 'down': 0},
+            6: {'left': 5, 'right': 7, 'down': 1},
+            7: {'left': 6, 'right': 8, 'down': 1},
+            8: {'left': 7, 'right': 9, 'down': 1},
+            9: {'left': 8, 'right': 10, 'down': 2},
+            10: {'left': 9, 'right': 5, 'down': 2},
         }
         if self.choosing_training:
             index = self.focused_button_index
@@ -502,6 +606,11 @@ class Interface:
             return
         self.focused_button_index = (current + step) % len(self.buttons)
 
+    def run_button_action(self, action):
+        play_click = self.game.phase != 'prepare'
+        action()
+        self.button_click_pending |= play_click
+
     def activate_focused_button(self):
         if (self.developer_open or self.drawn_phase != self.game.phase
                 or self.focused_button_index is None
@@ -515,7 +624,7 @@ class Interface:
                 and self.prepare_defense_button_start <= self.focused_button_index
                 < self.prepare_defense_button_start + PREP_NEXT_WAVE):
             self.game.selected_pad = self.prepare_focused_pad
-        self.buttons[self.focused_button_index].action()
+        self.run_button_action(self.buttons[self.focused_button_index].action)
         self.advance_tutorial()
         return True
 
@@ -592,6 +701,9 @@ class Interface:
         if self.sound_bank is not None:
             self.sound_bank.stop()
 
+    def toggle_music(self):
+        self.music_muted = not self.music_muted
+
     def toggle_mute(self):
         self.muted = not self.muted
         if self.muted:
@@ -616,7 +728,6 @@ class Interface:
         if previous is None or not previous[0]:
             return
         if page != previous[1]:
-            self.game.sounds.add('menu_click')
             # A new page places its own focus on the next frame, which is not a key press.
             self.menu_state = self.in_main_menu, page, None
         elif previous[2] is not None and focus != previous[2]:
@@ -625,11 +736,15 @@ class Interface:
     def play_sounds(self, dt):
         """Play the cues raised by the game since the last frame."""
         self.add_menu_sounds()
+        if self.button_click_pending:
+            self.game.sounds.add('menu_click')
+            self.button_click_pending = False
         if self.sound_bank is not None:
             held = (self.game.phase in ('pause', 'encyclopedia') and not self.in_main_menu
+                    or self.game.phase == 'leaderboard' and self.leaderboard_return_phase == 'pause'
                     or self.developer_open)
             self.sound_bank.update(dt, self.game.sounds, paused=held, muted=self.muted,
-                                   focused=self.window_focused)
+                                   focused=self.window_focused, music_muted=self.music_muted)
         self.game.sounds.clear()
 
     def reset_session_controls(self):
@@ -912,7 +1027,7 @@ class Interface:
             self.repeat_focus_navigation(key)
         elif not self.score_composition:
             if key == 'escape':
-                self.close_score_entry()
+                self.run_button_action(self.close_score_entry)
             elif key == 'backspace' and self.score_name_focused:
                 self.score_name = self.score_name[:-1]
                 self.score_save_error = False
@@ -1159,7 +1274,7 @@ class Interface:
                     action = self.confirm_quit if confirm else self.cancel_quit
                 else:
                     action = self.confirm_demolition if confirm else self.cancel_demolition
-                action()
+                self.run_button_action(action)
             else:
                 self.repeat_focus_navigation(key)
             return
@@ -1178,18 +1293,18 @@ class Interface:
             if key in ('up', 'down', 'left', 'right'):
                 self.move_title_focus(key)
             elif key == 'escape' and (self.choosing_difficulty or self.choosing_training):
-                (self.choose_training if self.choosing_drill else self.back_to_mode_selection)()
+                self.run_button_action(self.choose_training if self.choosing_drill else self.back_to_mode_selection)
             elif key == 'h' and not (self.choosing_difficulty or self.choosing_training):
-                self.help()
+                self.run_button_action(self.help)
         elif phase == 'help':
             if key == 'escape':
-                self.title()
+                self.run_button_action(self.title)
         elif phase == 'leaderboard':
             if key in ('escape', 'enter'):
-                self.close_leaderboard()
+                self.run_button_action(self.close_leaderboard)
         elif phase == 'encyclopedia':
             if key == 'escape':
-                self.close_encyclopedia()
+                self.run_button_action(self.close_encyclopedia)
             elif key == 'up':
                 if self.encyclopedia_focus_area == 'back':
                     self.focus_encyclopedia_profiles()
@@ -1212,12 +1327,12 @@ class Interface:
                     self.focus_encyclopedia_profiles(1)
             elif key in ('1', '2', '3'):
                 self.focused_button_index = None
-                self.set_encyclopedia_category(int(key) - 1)
+                self.run_button_action(lambda: self.set_encyclopedia_category(int(key) - 1))
         elif phase in ('combat', 'prepare'):
             if key == 'escape':
-                self.pause()
+                self.run_button_action(self.pause)
             elif key == 'q' and self.drill is None:
-                self.cycle_game_speed()
+                self.run_button_action(self.cycle_game_speed)
             elif phase == 'combat' and key == 'space':
                 self.perform_melee()
             elif phase == 'combat' and key in ('shift', 'left shift', 'right shift', 'shift_l', 'shift_r'):
@@ -1256,30 +1371,30 @@ class Interface:
             self.advance_tutorial()
         elif phase == 'relic':
             if key in ('1', '2', '3'):
-                self.select_relic(int(key) - 1)
+                self.run_button_action(lambda: self.select_relic(int(key) - 1))
             elif key in ('left', 'right', 'up', 'down'):
                 self.move_button_focus(-1 if key in ('left', 'up') else 1)
         elif phase == 'upgrade' and key == 'r':
-            self.select_player_upgrade()
+            self.run_button_action(self.select_player_upgrade)
         elif phase == 'upgrade' and key in ('1', '2', '3'):
-            self.select_player_upgrade(int(key) - 1)
+            self.run_button_action(lambda: self.select_player_upgrade(int(key) - 1))
         elif phase == 'pause':
             if key in ('up', 'down', 'left', 'right'):
                 self.move_dialog_focus(key)
             elif key in ('escape', 'enter'):
-                self.resume()
+                self.run_button_action(self.resume)
             elif key == 'r':
-                self.restart()
+                self.run_button_action(self.restart)
         elif phase == 'training_result':
             if key in ('r', 'backspace'):
-                self.restart()
+                self.run_button_action(self.restart)
             elif key == 'escape':
-                self.choose_training()
+                self.run_button_action(self.choose_training)
         elif phase in ('win', 'loss'):
             if key in ('r', 'enter'):
-                self.restart()
+                self.run_button_action(self.restart)
             elif key == 'escape':
-                self.title()
+                self.run_button_action(self.title)
 
     def key_up(self, key):
         self.keys.discard(key)
@@ -1478,7 +1593,7 @@ class Interface:
         if self.confirmation_open:
             for button in self.buttons:
                 if inside(x, y, button.bounds):
-                    button.action()
+                    self.run_button_action(button.action)
                     break
             return
         if self.developer_open:
@@ -1568,7 +1683,7 @@ class Interface:
                     and self.game.towers[pad] is None
                     and (self.game.parts < cost[0] or self.game.energy < cost[1])
                 )
-        button.action()
+        self.run_button_action(button.action)
         if insufficient_build:
             self.focused_button_index = button_index
         self.advance_tutorial()
@@ -1680,14 +1795,18 @@ class Interface:
         if self.drill is not None:
             lanes = {(shot.projectile.x, shot.projectile.y, shot.aim)
                      for shot in self.drill.queued_shots}
-            marks = 8 if len(lanes) > 6 else 12
-            warning_color = '#ff4949' if int(self.drill.elapsed * 6) % 2 == 0 else '#8b212e'
+            warning_color = '#e13f2d'
             for x, y, aim in lanes:
                 dx, dy = aim[0] - x, aim[1] - y
-                for step in range(marks):
-                    head, tail = step / marks, (step + 0.6) / marks
-                    draw.line((x + dx * head, y + dy * head),
-                              (x + dx * tail, y + dy * tail), warning_color, width=2)
+                length = max(1, hypot(dx, dy))
+                ux, uy = dx / length, dy / length
+                draw.line((x, y), aim, warning_color, width=2)
+                for fraction in (0.5, 1.0):
+                    tip_x, tip_y = x + dx * fraction, y + dy * fraction
+                    base_x, base_y = tip_x - 18 * ux, tip_y - 18 * uy
+                    draw.polygon(((tip_x, tip_y),
+                                  (base_x - 7 * uy, base_y + 7 * ux),
+                                  (base_x + 7 * uy, base_y - 7 * ux)), warning_color)
             for x, y in {(x, y) for x, y, _ in lanes}:
                 draw.circle(x, y, 15, None, outline=warning_color, width=3)
             if self.defender_visible():
@@ -2503,7 +2622,7 @@ class Interface:
                 if drill.fog_active:
                     self.label(868, 264, '起霧', 'Fog', 14, BLUE)
                 self.label(868, 280, 'WASD 閃避怪物和子彈', 'WASD to dodge enemies and shots', 13, MUTED)
-                self.label(868, 311, '紅色閃線提示子彈路線', 'Flashing red lines show shot paths', 12, RED)
+                self.label(868, 311, '橘紅箭頭提示彈幕方向', 'Orange arrows show barrage direction', 12, RED)
                 self.label(868, 337, '追兵血條顯示剩餘時間', 'Chaser bars show time left', 13, GOLD)
             return
         elif self.training:
@@ -2796,6 +2915,8 @@ class Interface:
     def draw_title(self):
         self.canvas.title_background()
         # Keep the lit entrance and the characters at the sides of the lawn visible.
+        if not (self.choosing_difficulty or self.choosing_training or self.choosing_drill):
+            self.draw_menu_shortcut_stems(TITLE_SHORTCUT_Y)
         self.overlay(350, 242, 452, 202)
         self.label(576, 264, '國立清華大學', 'NATIONAL TSING HUA UNIVERSITY', 15, BLUE, 'center')
         self.label(578, 300, '大禮堂防衛戰', 'Auditorium Defense', 42, '#31556c', 'center')
@@ -2839,15 +2960,11 @@ class Interface:
                     self.start_endless, RED, True, size=15)
         self.button(652, 349, 136, 44, ('訓練場', 'Training ground'),
                     self.choose_training, GREEN, True, size=15)
-        self.button(364, 401, 100, 32, ('操作說明', 'Controls'), self.help,
+        self.button(364, 401, 206, 32, ('操作說明', 'Controls'), self.help,
                     size=13, hotkey='H')
-        self.button(470, 401, 114, 32, ('手把手教學', 'Guided tutorial'),
+        self.button(582, 401, 206, 32, ('手把手教學', 'Guided tutorial'),
                     self.start_tutorial, GREEN, size=13)
-        self.button(590, 401, 96, 32, ('圖鑑', 'Encyclopedia'),
-                    self.open_encyclopedia, BLUE, size=13)
-        self.button(692, 401, 96, 32, ('排行榜', 'Leaderboard'),
-                    self.open_leaderboard, GOLD, size=13)
-        self.poweroff_button(756, 251, 34, 34)
+        self.draw_menu_shortcuts(TITLE_SHORTCUT_Y)
         self.pixel_frame((408, 461, 336, 32), FRAME_INK, step=4)
         self.label(576, 477, 'WASD 移動 · Space/右鍵 近戰 · Esc 暫停',
                    'WASD Move · Space/RMB Melee · Esc Pause', 15, MUTED, 'center')
@@ -3618,7 +3735,7 @@ class Interface:
     def click_developer(self, x, y):
         if self.developer_placing_enemy:
             if inside(x, y, DEVELOPER_CANCEL_BOUNDS):
-                self.toggle_developer_placement()
+                self.run_button_action(self.toggle_developer_placement)
                 return
             point = self.developer_world_point(x, y)
             if point is not None:
@@ -3634,7 +3751,7 @@ class Interface:
             return
         for button in reversed(self.developer_buttons):
             if inside(x, y, button.bounds):
-                button.action()
+                self.run_button_action(button.action)
                 break
 
     def draw_developer_placement(self):
@@ -3936,20 +4053,19 @@ class Interface:
             # Preparation controls were drawn behind the pause overlay.
             self.buttons.clear()
             self.canvas.translucent_rect(0, 0, WIDTH, HEIGHT, BG, 150)
+            self.draw_menu_shortcut_stems(PAUSE_SHORTCUT_Y)
             self.overlay(266, 234, 620, 250)
             self.label(576, 280, '已暫停', 'Paused', 34, TEXT, 'center')
             self.label(576, 328, '喘口氣，準備好再繼續守護大禮堂。',
                        'Take a breath. The auditorium can wait.', 16, MUTED, 'center')
-            self.button(280, 380, 140, 44, ('繼續', 'Resume'), self.resume, BLUE, True)
+            self.button(280, 380, 190, 44, ('繼續', 'Resume'), self.resume, BLUE, True)
             restart_title = (('重新開始教學', 'Restart tutorial') if game.tutorial_active
                              else ('重新開始', 'Reset'))
-            self.button(433, 380, 140, 44, restart_title, self.restart)
-            self.button(586, 380, 140, 44, ('圖鑑', 'Encyclopedia'),
-                        self.open_encyclopedia, GREEN)
-            self.button(739, 380, 140, 44, ('主畫面', 'Main screen'), self.title)
-            sound_zh, sound_en = ('關', 'Off') if self.muted else ('開', 'On')
-            self.label(576, 454, f'Esc 繼續  ·  Tab 選擇  ·  Enter 確認  ·  M 音效：{sound_zh}',
-                       f'Esc Resume  ·  Tab Select  ·  Enter Confirm  ·  M Sound: {sound_en}',
+            self.button(481, 380, 190, 44, restart_title, self.restart)
+            self.button(682, 380, 190, 44, ('主畫面', 'Main screen'), self.title)
+            self.draw_menu_shortcuts(PAUSE_SHORTCUT_Y)
+            self.label(576, 454, 'Esc 繼續  ·  Tab 選擇  ·  Enter 確認  ·  M 切換音效',
+                       'Esc Resume  ·  Tab Select  ·  Enter Confirm  ·  M Toggle effects',
                        13, MUTED, 'center')
         elif game.phase == 'training_result':
             self.draw_training_result()

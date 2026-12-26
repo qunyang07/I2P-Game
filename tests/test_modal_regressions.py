@@ -55,9 +55,10 @@ class ModalRegressionTests(unittest.TestCase):
         ui.draw_gameplay = lambda: ui.buttons.append(background)
         ui.draw()
         self.assertEqual([b.action for b in ui.buttons],
-                         [ui.resume, ui.restart, ui.open_encyclopedia, ui.title])
+                         [ui.resume, ui.restart, ui.title, ui.open_leaderboard, ui.toggle_language,
+                          ui.open_encyclopedia, ui.toggle_music, ui.toggle_mute, ui.ask_to_quit])
         ui.move_dialog_focus('left')
-        self.assertEqual(ui.focused_button_index, 3)
+        self.assertEqual(ui.focused_button_index, 8)
         ui.move_dialog_focus('right')
         self.assertEqual(ui.focused_button_index, 0)
 

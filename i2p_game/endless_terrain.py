@@ -19,6 +19,45 @@ SPRIG_ROWS = (
 )
 
 
+# Day and rain source sheets place these rocks, grasses, and flowers at the same coordinates.
+EDGE_CLUSTERS = (
+    (149, 63, 33, 32),
+    (645, 279, 56, 51),
+    (213, 114, 75, 46),
+    (628, 64, 94, 53),
+    (440, 278, 31, 33),
+    (576, 326, 46, 54),
+    (511, 210, 25, 25),
+)
+
+
+# Source rectangles and their new offsets from the central terrain origin.
+RELOCATED_ROCKS = (
+    ((149, 63, 33, 32), (201, 43)),
+    ((493, 3, 67, 63), (565, -45)),
+    ((52, 486, 67, 53), (83, 506)),
+    ((232, 461, 87, 92), (235, 553)),
+)
+
+
+@lru_cache(maxsize=2)
+def central_terrain_sections(width, height):
+    """Split the central artwork into strips, leaving out the relocated rocks."""
+    crops = [crop for crop, _ in RELOCATED_ROCKS]
+    rows = sorted({0, height, *(edge for _, y, _, h in crops for edge in (y, y + h))})
+    sections = []
+    for top, bottom in zip(rows, rows[1:]):
+        left = 0
+        for x, y, w, h in sorted(crops):
+            if y <= top < y + h:
+                if left < x:
+                    sections.append((left, top, x - left, bottom - top))
+                left = x + w
+        if left < width:
+            sections.append((left, top, width - left, bottom - top))
+    return tuple(sections)
+
+
 def foreground_mask(rgb, width, height):
     """Keep the source's objects, using the daylight grass as the key for both palettes."""
     mask = bytearray(
@@ -86,6 +125,24 @@ def meadow_layout(world, origin):
     return tuple(patches), tuple(sprigs), rain
 
 
+@lru_cache(maxsize=2)
+def edge_details(world):
+    left, top, width, height = world
+    if width <= SPRITE_SIZES['field1'][0] or height <= SPRITE_SIZES['field1'][1]:
+        return ()
+    rng = Random(9762)
+    centers = []
+    for x in range(left + 110, left + width - 70, 125):
+        centers.append((x + rng.randint(-25, 25), top + rng.randint(40, 105)))
+        centers.append((x + rng.randint(-25, 25), top + height - rng.randint(40, 105)))
+    for y in range(top + 160, top + height - 125, 125):
+        centers.append((left + rng.randint(43, 98), y + rng.randint(-26, 26)))
+        centers.append((left + width - rng.randint(43, 98), y + rng.randint(-26, 26)))
+
+    return tuple((x - crop[2] // 2, y - crop[3] // 2, crop)
+                 for (x, y), crop in zip(centers, rng.choices(EDGE_CLUSTERS, k=len(centers))))
+
+
 def draw_terrain(canvas, camera, world, name, origin):
     left, top, width, height = camera.bounds
     ground, shade, *inks = GROUND[name]
@@ -104,9 +161,15 @@ def draw_terrain(canvas, camera, world, name, origin):
 
     center_width, center_height = SPRITE_SIZES[name]
     origin_x, origin_y = origin
-    if (origin_x < left + width and origin_x + center_width > left
-            and origin_y < top + height and origin_y + center_height > top):
-        canvas.terrain_details(name, origin_x, origin_y)
+    details = (
+        *((origin_x + crop[0], origin_y + crop[1], crop)
+          for crop in central_terrain_sections(center_width, center_height)),
+        *((origin_x + x, origin_y + y, crop) for crop, (x, y) in RELOCATED_ROCKS),
+        *edge_details(world),
+    )
+    for x, y, crop in details:
+        if x < left + width and x + crop[2] > left and y < top + height and y + crop[3] > top:
+            canvas.terrain_details(name, x, y, crop=crop)
 
     if name == 'field2':
         for x, y, length in rain:

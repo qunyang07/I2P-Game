@@ -4,7 +4,7 @@ import unittest
 import wave
 from unittest.mock import Mock
 
-from i2p_game.audio import CUES, MUSIC_FILE, MUSIC_VOLUME, PAUSED_MUSIC, RESERVED, SFX_DIR, SoundBank
+from i2p_game.audio import CUES, MENU_CHANNEL, MUSIC_FILE, MUSIC_VOLUME, PAUSED_MUSIC, RESERVED, SFX_DIR, SoundBank
 from i2p_game.config import BOSS_WAVE, DEFENSES
 from i2p_game.game import Game
 from i2p_game.interface import Interface
@@ -121,7 +121,7 @@ class SoundBankTests(unittest.TestCase):
         self.mixer.find_channel.return_value = None
         self.bank.update(0.01, {'hit', 'boss_death'})
         self.mixer.Channel.return_value.play.assert_called_once()
-        self.mixer.set_reserved.assert_called_once_with(RESERVED)
+        self.mixer.set_reserved.assert_called_once_with(RESERVED + 1)
 
     def test_pause_holds_and_mute_silences(self):
         self.bank.update(0.01, {'hit'}, paused=True)
@@ -130,7 +130,7 @@ class SoundBankTests(unittest.TestCase):
         self.mixer.unpause.assert_called_once()
         self.play.assert_not_called()
 
-    def test_interface_drains_cues_and_m_mutes_everything(self):
+    def test_interface_drains_cues_and_m_mutes_effects(self):
         laugh, bank = Mock(), Mock()
         ui = Interface(Mock(chinese=True), leaderboard=Mock(), melee_sound=laugh, sounds=bank)
         ui.start_endless()
@@ -151,31 +151,80 @@ class SoundBankTests(unittest.TestCase):
         ui.perform_melee()
         laugh.play.assert_not_called()
 
-    def test_main_menu_buttons_sound_but_battle_ones_do_not(self):
+    def test_title_music_and_speaker_buttons_control_audio_independently(self):
+        self.bank.start_music()
+        ui = Interface(Mock(chinese=True), leaderboard=Mock(), sounds=self.bank)
+        ui.draw()
+        ui.click(613, 206)
+        self.assertTrue(ui.music_muted)
+        self.assertFalse(ui.muted)
+        ui.game.sounds.add('hit')
+        ui.play_sounds(1)
+        self.assertEqual(self.bank.music_level, 0)
+        self.play.assert_called_once()
+
+        ui.click(687, 206)
+        ui.click(613, 206)
+        self.assertFalse(ui.music_muted)
+        self.assertTrue(ui.muted)
+        ui.game.sounds.add('hit')
+        ui.play_sounds(1)
+        self.assertEqual(self.bank.music_level, MUSIC_VOLUME)
+        self.play.assert_called_once()
+
+    def test_button_clicks_follow_user_activation_and_skip_preparation(self):
         bank = Mock()
-        ui = Interface(Mock(chinese=True), leaderboard=Mock(), sounds=bank)
+        ui = Interface(Mock(chinese=True, text_width=Mock(return_value=80)),
+                       leaderboard=Mock(), sounds=bank)
+        ui.draw_gameplay = Mock()
 
         def heard():
             cues = []
             bank.update.side_effect = lambda dt, sounds, **state: cues.append((set(sounds), state['paused']))
-            ui.tick(0.01)
+            ui.play_sounds(0.1)
             return cues[0]
 
+        ui.draw()
         self.assertEqual(heard(), (set(), False))
         ui.focused_button_index = 3
         self.assertEqual(heard(), ({'menu_move'}, False))
-        self.assertEqual(heard(), (set(), False))
-        ui.open_encyclopedia()
-        self.assertEqual(heard(), ({'menu_click'}, False))
-        ui.close_encyclopedia()
-        self.assertEqual(heard(), ({'menu_click'}, False))
+        ui.click(539, 206)
+        self.assertIn('menu_click', heard()[0])
+        self.assertNotIn('menu_click', heard()[0])
+        ui.draw()
+        ui.key_down('escape')
+        ui.key_up('escape')
+        self.assertIn('menu_click', heard()[0])
+
         ui.start_endless()
-        self.assertEqual(heard()[0], {'menu_click'})
-        ui.focused_button_index = 1
-        self.assertEqual(heard()[0], set())
-        ui.pause()
-        ui.open_encyclopedia()
+        self.assertNotIn('menu_click', heard()[0])
+        ui.run_button_action(ui.pause)
         self.assertEqual(heard(), (set(), True))
+        ui.draw()
+        ui.click(613, 198)
+        self.assertTrue(ui.music_muted)
+        self.assertEqual(heard(), ({'menu_click'}, True))
+        ui.click(687, 198)
+        self.assertTrue(ui.muted)
+        self.assertEqual(heard(), ({'menu_click'}, True))
+        ui.click(809, 402)
+        self.assertTrue(ui.music_muted)
+        self.assertTrue(ui.muted)
+        self.assertIn('menu_click', heard()[0])
+        ui.draw()
+        ui.click(613, 206)
+        self.assertFalse(ui.music_muted)
+        self.assertTrue(ui.muted)
+
+    def test_paused_audio_allows_clicks_and_holds_gameplay_effects(self):
+        self.bank.update(0.1, {'menu_click', 'hit'}, paused=True)
+        self.mixer.Channel.assert_called_with(MENU_CHANNEL)
+        channel = self.mixer.Channel.return_value
+        channel.unpause.assert_called_once()
+        channel.play.assert_called_once()
+        self.play.assert_not_called()
+        self.bank.update(0.1, {'menu_click'}, paused=True, muted=True)
+        channel.play.assert_called_once()
 
     def test_music_loops_fades_and_survives_stopping_effects(self):
         music = self.mixer.music

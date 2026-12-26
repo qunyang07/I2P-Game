@@ -23,7 +23,7 @@ from .config import (
     MILK_EGG_HATCH_TIME, MILK_EGG_HP_RATIO, MILK_EGG_INTERVAL, MILK_EGG_RADIUS,
     NAIMOUSE_KIND, NIULAI_PROJECTILE_COLOR,
     PADS, PLAYER_MELEE_COOLDOWN,
-    PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_RADIUS, PLAYER_RANGED_INTERVAL,
+    PLAYER_MELEE_FLASH_DURATION, PLAYER_MELEE_RANGE, PLAYER_PROJECTILE_HIT_RADIUS, PLAYER_RADIUS, PLAYER_RANGED_INTERVAL,
     PLAYER_RANGED_RANGE, REPAIR_COST, REPAIR_HP, SPAWN_INTERVALS,
     SHARK_BOSS_KIND, SNACK_HEAL, STARTING_PLAYER_HP, UPGRADES, WAVES, standard_boss_hp,
 )
@@ -1794,7 +1794,7 @@ class Game:
                     self.damage_base(projectile.damage, cue_origin, impact)
                     continue
             elif projectile.target_type == 'player':
-                t, hit = segment_hit(self.player_x, self.player_y, 16)
+                t, hit = segment_hit(self.player_x, self.player_y, PLAYER_PROJECTILE_HIT_RADIUS)
                 if intercepted_before(t if hit else 2.0):
                     continue
                 if hit:

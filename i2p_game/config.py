@@ -12,6 +12,7 @@ SIDE = (850, 108, 282, 555)
 BASE = (425, 379)
 BASE_RADIUS = 68
 PLAYER_RADIUS = 15
+PLAYER_PROJECTILE_HIT_RADIUS = 16
 
 # Numbered clockwise from the north slot.
 PADS = (
