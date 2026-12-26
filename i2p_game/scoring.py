@@ -3,7 +3,7 @@
 from math import expm1, sqrt
 
 
-MAX_SCORE = 1_000_000
+MAX_SCORE = 999_999
 PLAYER_DAMAGE_SOURCES = ('melee', 'ranged', 'skill')
 
 

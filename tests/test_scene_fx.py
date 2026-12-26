@@ -333,6 +333,8 @@ class SceneTests(unittest.TestCase):
         ui.draw()
         self.assertEqual(ui.buttons[0].action, ui.open_score_entry)
         ui.open_score_entry()
+        ui.drawn_phase = 'score_entry'
+        ui.click(396, 344)
         ui.score_text_input('player')
         ui.save_score()
         ui.leaderboard.add.assert_called_once_with('player', 0, 0, score=0)

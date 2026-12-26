@@ -6,6 +6,7 @@ from math import cos, hypot, sin, tau
 from .config import FIELD, PLAYER_RADIUS
 from .endless_view import Camera
 from .models import Enemy, Projectile
+from .scoring import MAX_SCORE
 
 
 DIFFICULTIES = (('簡單', 'Easy'), ('普通', 'Normal'), ('困難', 'Hard'))
@@ -41,6 +42,12 @@ BULLET_PATTERNS = (
     (SINGLE_SHOT, FAN_SHOT, BURST_SHOT),
     (SINGLE_SHOT, DENSE_FAN, DENSE_BURST, DENSE_SWEEP),
 )
+
+
+def movement_score(difficulty, elapsed, hits_taken):
+    survival = min(1.0, max(0.0, elapsed / SURVIVAL_SECONDS[difficulty]))
+    hit_penalty = min(20, 4 * hits_taken)
+    return round(MAX_SCORE * survival * (100 - hit_penalty) / 100)
 
 
 @dataclass
@@ -131,13 +138,13 @@ class TrainingDrill:
 
     def result_score(self, targets_hit):
         if self.kind == 'movement':
-            return max(0, 100 - 20 * self.hits_taken)
+            return movement_score(self.difficulty, self.elapsed, self.hits_taken)
         waves = SHOOTING_WAVES[self.difficulty]
         total_targets = sum(self.target_count(wave) for wave in range(1, waves + 1))
         completion = min(1.0, targets_hit / total_targets)
         time_budget = waves * (7 + 2 * self.difficulty)
         pace = time_budget / (time_budget + self.elapsed)
-        return round(completion * (70 * self.accuracy(targets_hit) + 30 * pace))
+        return round(MAX_SCORE * completion * (0.7 * self.accuracy(targets_hit) + 0.3 * pace))
 
     def update(self, game, dt, dx, dy, *, zoom_out=0.6):
         if game.phase != 'combat':
@@ -287,13 +294,17 @@ class TrainingDrill:
         self.chaser_time_left[id(enemy)] = CHASER_LIFETIME[self.difficulty]
 
     def spawn_barrage(self, game, *, zoom_out=0.6):
-        if self.barrages % 3 == 2:
-            self.spawn_lane_barrage(game, zoom_out)
+        cycle, pattern = divmod(self.barrages, 6)
+        if pattern in (2, 5):
+            self.spawn_lane_barrage(game, zoom_out, vertical=pattern == 5, cycle=cycle)
+        elif pattern == 4:
+            self.spawn_radial_barrage(game, cycle)
         else:
-            self.spawn_aimed_barrage(game)
+            sequence = cycle * 3 + (2 if pattern == 3 else pattern)
+            self.spawn_aimed_barrage(game, sequence)
         self.barrages += 1
 
-    def spawn_aimed_barrage(self, game):
+    def distant_barrage_origin(self, game):
         player_x, player_y = game.player_x, game.player_y
         left, top, width, height = game.field
         mx = left + width / 2 - player_x
@@ -307,15 +318,19 @@ class TrainingDrill:
                 x, y = player_x + (BULLET_DISTANCE if mx > 0 else -BULLET_DISTANCE), player_y
             else:
                 x, y = player_x, player_y + (BULLET_DISTANCE if my > 0 else -BULLET_DISTANCE)
-            vx, vy = player_x - x, player_y - y
-            gap = BULLET_DISTANCE
+        return x, y
+
+    def spawn_aimed_barrage(self, game, sequence):
+        player_x, player_y = game.player_x, game.player_y
+        x, y = self.distant_barrage_origin(game)
+        vx, vy = player_x - x, player_y - y
+        gap = hypot(vx, vy)
         spread = (130, 103, 78)[self.difficulty]
         offset = 0 if game.rng.random() < 0.25 else game.rng.choice((-1, 1)) * game.rng.uniform(38, spread)
         aim = player_x - vy / gap * offset, player_y + vx / gap * offset
         vx, vy = aim[0] - x, aim[1] - y
         speed = BULLET_SPEED[self.difficulty] / max(1, hypot(vx, vy))
         patterns = BULLET_PATTERNS[self.difficulty]
-        sequence = self.barrages - self.barrages // 3
         pattern = patterns[sequence % len(patterns)]
         is_fan = len(pattern) > 1 and all(delay == 0 for _, delay in pattern)
         warning = (FAN_WARNING if is_fan else BULLET_WARNING)[self.difficulty]
@@ -329,31 +344,51 @@ class TrainingDrill:
             point = x + shot_x, y + shot_y
             self.queued_shots.append(QueuedShot(projectile, point, warning + delay))
 
-    def spawn_lane_barrage(self, game, zoom_out):
-        """Send evenly spaced bolts across fixed lanes, leaving room to pass between them."""
+    def spawn_radial_barrage(self, game, cycle):
+        x, y = self.distant_barrage_origin(game)
+        count = (8, 12, 18)[self.difficulty]
+        speed = BULLET_SPEED[self.difficulty]
+        warning = FAN_WARNING[self.difficulty]
+        for index in range(count):
+            angle = tau * (index + 0.5 * (cycle % 2)) / count
+            dx, dy = cos(angle), sin(angle)
+            shot = Projectile(
+                x, y, dx * speed, dy * speed, HAZARD_DAMAGE[self.difficulty], 0, 0,
+                radius=8, artwork=None, target_type='player', color='#ff8167',
+            )
+            aim = x + dx * BULLET_DISTANCE, y + dy * BULLET_DISTANCE
+            self.queued_shots.append(QueuedShot(shot, aim, warning))
+
+    def spawn_lane_barrage(self, game, zoom_out, *, vertical, cycle):
         left, top, width, height = game.field
-        from_left = (self.barrages // 3) % 2 == 0
-        x, end_x = (left + 12, left + width - 12) if from_left else (left + width - 12, left + 12)
-        if abs(x - game.player_x) < BULLET_DISTANCE:
-            x, end_x = end_x, x
-        direction = 1 if end_x > x else -1
+        along_start, along_size = (top, height) if vertical else (left, width)
+        across_start, across_size = (left, width) if vertical else (top, height)
+        player_along = game.player_y if vertical else game.player_x
+        start, end = along_start + 12, along_start + along_size - 12
+        if cycle % 2:
+            start, end = end, start
+        if abs(start - player_along) < BULLET_DISTANCE:
+            start, end = end, start
+        velocity = BULLET_SPEED[self.difficulty] * (1 if end > start else -1)
         if self.difficulty == 2:
-            # Place the opening in the middle band of the current camera view.
             camera = Camera.follow(FIELD, game.field, game.player_x, game.player_y, zoom_out)
-            view_top, view_height = camera.bounds[1], camera.bounds[3]
-            position = (0.42, 0.50, 0.58)[(self.barrages // 3) % 3]
-            gap = round(18 * (view_top + view_height * position - top) / height)
+            axis = 0 if vertical else 1
+            view_start, view_size = camera.bounds[axis], camera.bounds[axis + 2]
+            position = (0.42, 0.50, 0.58)[cycle % 3]
+            gap = round(18 * (view_start + view_size * position - across_start) / across_size)
             lanes = tuple(index / 18 for index in range(1, 18) if abs(index - gap) > 1)
         else:
             lanes = (0.3, 0.7) if self.difficulty == 0 else (0.22, 0.5, 0.78)
         for fraction in lanes:
-            y = top + height * fraction
+            across = across_start + across_size * fraction
+            origin = (across, start) if vertical else (start, across)
+            aim = (across, end) if vertical else (end, across)
+            vx, vy = (0, velocity) if vertical else (velocity, 0)
             shot = Projectile(
-                x, y, direction * BULLET_SPEED[self.difficulty], 0,
-                HAZARD_DAMAGE[self.difficulty], 0, 0, radius=8,
+                *origin, vx, vy, HAZARD_DAMAGE[self.difficulty], 0, 0, radius=8,
                 artwork=None, target_type='player', color='#ff8167',
             )
-            self.queued_shots.append(QueuedShot(shot, (end_x, y), BULLET_WARNING[self.difficulty]))
+            self.queued_shots.append(QueuedShot(shot, aim, BULLET_WARNING[self.difficulty]))
 
     def finish(self, game, *, completed):
         self.completed = completed

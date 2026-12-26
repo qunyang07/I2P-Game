@@ -62,6 +62,13 @@ for dy in range(-SNIPER_RETICLE_RADIUS, SNIPER_RETICLE_RADIUS + 1):
             SNIPER_RETICLE_ROWS.append((dy, start, dx - start))
             start = None
 
+LEADERBOARD_TABS = (
+    ('endless', ('無限模式', 'Endless')),
+    ('shooting', ('射擊訓練', 'Shooting training')),
+    ('movement', ('走位訓練', 'Movement training')),
+)
+TRAINING_NAMES = dict(LEADERBOARD_TABS)
+
 FRAME_INK = '#09151c'
 FRAME_EDGE = '#587575'
 FRAME_INSET = '#233941'
@@ -130,10 +137,14 @@ class Interface:
         self.game = Game()
         self.leaderboard = leaderboard if leaderboard is not None else Leaderboard()
         self.leaderboard_return_phase = 'title'
+        self.leaderboard_tab = 'endless'
+        self.leaderboard_difficulty = 0
+        self.score_entry_return_phase = 'loss'
         self.leaderboard_scores = ()
         self.leaderboard_error = False
         self.recorded_score_id = None
         self.score_name = ''
+        self.score_name_focused = False
         self.score_composition = ''
         self.score_ime_committed = False
         self.score_save_error = False
@@ -826,20 +837,31 @@ class Interface:
 
     def open_leaderboard(self):
         self.leaderboard_return_phase = self.game.phase
+        drill = self.drill if self.game.phase == 'training_result' else None
+        self.leaderboard_difficulty = drill.difficulty if drill else 0
+        self.select_leaderboard_tab(drill.kind if drill else 'endless')
+        self.game.phase = 'leaderboard'
+
+    def select_leaderboard_difficulty(self, difficulty):
+        self.leaderboard_difficulty = difficulty
+        self.select_leaderboard_tab(self.leaderboard_tab)
+
+    def select_leaderboard_tab(self, tab):
+        self.leaderboard_tab = tab
         self.leaderboard_error = False
         try:
-            self.leaderboard_scores = self.leaderboard.top()
+            self.leaderboard_scores = (self.leaderboard.top() if tab == 'endless'
+                                       else self.leaderboard.top_training(tab, self.leaderboard_difficulty))
         except LeaderboardUnavailable:
             self.leaderboard_scores = ()
             self.leaderboard_error = True
-        self.game.phase = 'leaderboard'
 
     def close_leaderboard(self):
         self.game.phase = self.leaderboard_return_phase
 
     @property
     def score_input_bounds(self):
-        return SCORE_NAME_BOUNDS if self.game.phase == 'score_entry' else None
+        return SCORE_NAME_BOUNDS if self.game.phase == 'score_entry' and self.score_name_focused else None
 
     @property
     def can_record_score(self):
@@ -847,18 +869,27 @@ class Interface:
         return (game.mode == 'endless' and not game.tutorial_active
                 and not game.used_developer_tools and self.recorded_score_id is None)
 
+    @property
+    def can_record_training_score(self):
+        return self.drill is not None and self.recorded_score_id is None
+
     def open_score_entry(self):
-        if self.game.phase != 'loss' or not self.can_record_score:
+        phase = self.game.phase
+        if not ((phase == 'loss' and self.can_record_score)
+                or (phase == 'training_result' and self.can_record_training_score)):
             return
+        self.score_entry_return_phase = phase
         self.score_name = ''
+        self.score_name_focused = False
         self.score_composition = ''
         self.score_ime_committed = False
         self.score_save_error = False
         self.game.phase = 'score_entry'
 
     def close_score_entry(self):
+        self.score_name_focused = False
         self.score_composition = ''
-        self.game.phase = 'loss'
+        self.game.phase = self.score_entry_return_phase
 
     def score_text_input(self, text):
         if self.score_input_bounds is None:
@@ -882,7 +913,7 @@ class Interface:
         elif not self.score_composition:
             if key == 'escape':
                 self.close_score_entry()
-            elif key == 'backspace':
+            elif key == 'backspace' and self.score_name_focused:
                 self.score_name = self.score_name[:-1]
                 self.score_save_error = False
             elif key == 'enter' and not self.score_ime_committed:
@@ -893,14 +924,23 @@ class Interface:
         return endless_score(game.endless_cleared, game.elapsed, game.kills, game.stats)
 
     def save_score(self):
-        if self.score_input_bounds is None or not self.can_record_score or self.score_composition:
+        training_result = self.score_entry_return_phase == 'training_result'
+        eligible = self.can_record_training_score if training_result else self.can_record_score
+        if self.game.phase != 'score_entry' or not eligible or self.score_composition:
             return
         game = self.game
         name = self.score_name.strip() or self.word('玩家', 'Player')
         try:
-            self.recorded_score_id = self.leaderboard.add(
-                name, game.endless_cleared, game.base_hp, score=self.run_score(),
-            )
+            if training_result:
+                drill = self.drill
+                self.recorded_score_id = self.leaderboard.add_training(
+                    name, drill.kind, drill.difficulty, drill.result_score(game.kills),
+                    accuracy=drill.accuracy(game.kills), elapsed=drill.elapsed, hits_taken=drill.hits_taken,
+                )
+            else:
+                self.recorded_score_id = self.leaderboard.add(
+                    name, game.endless_cleared, game.base_hp, score=self.run_score(),
+                )
         except LeaderboardUnavailable:
             self.score_save_error = True
             return
@@ -1054,14 +1094,14 @@ class Interface:
     def key_down(self, key):
         if self.game.phase == 'loss' and self.scene.loss_age < LOSS_END:
             return
-        editing_name = self.score_input_bounds is not None
-        if editing_name and key not in ('tab', 'enter', 'escape', 'backspace',
+        score_dialog = self.game.phase == 'score_entry'
+        if score_dialog and key not in ('tab', 'enter', 'escape', 'backspace',
                                        'shift', 'left shift', 'right shift'):
             return
         if key in self.keys:
             return
         self.keys.add(key)
-        if editing_name:
+        if score_dialog:
             self.handle_score_key(key)
             return
         if key == 'm':
@@ -1462,6 +1502,11 @@ class Interface:
                 if not right:
                     self.click_button(button_index)
                 return
+        if self.game.phase == 'score_entry':
+            self.score_name_focused = inside(x, y, SCORE_NAME_BOUNDS)
+            if not self.score_name_focused:
+                self.score_composition = ''
+            return
         if not inside(x, y, FIELD):
             if self.game.phase == 'prepare':
                 self.clear_prepare_focus()
@@ -1573,7 +1618,10 @@ class Interface:
         if not self.developer_open:
             old_position = self.game.player_x, self.game.player_y
             if self.drill is not None:
+                was_in_combat = self.game.phase == 'combat'
                 self.drill.update(self.game, frame_dt, dx, dy, zoom_out=self.endless_zoom)
+                if was_in_combat and self.game.phase == 'training_result' and self.drill.completed:
+                    self.open_score_entry()
             else:
                 self.game.update(frame_dt, dx, dy, time_scale=self.game_speed)
             if self.game.phase == 'loss' and self.scene.loss_age == 0:
@@ -3319,12 +3367,12 @@ class Interface:
     def draw_training_result(self):
         drill = self.drill
         self.canvas.translucent_rect(0, 0, WIDTH, HEIGHT, BG, 145)
-        self.overlay(314, 202, 524, 302)
+        self.overlay(314, 192, 524, 346)
         title = ('訓練完成', 'Training complete') if drill.completed else ('訓練失敗', 'Training failed')
         self.label(576, 248, *title, 30, GREEN if drill.completed else RED, 'center')
         hits = self.game.kills
         score = drill.result_score(hits)
-        self.label(576, 300, f'分數 {score}/100', f'Score {score}/100', 26, GOLD, 'center')
+        self.label(576, 300, f'分數 {score:,}', f'Score {score:,}', 26, GOLD, 'center')
         if drill.kind == 'shooting':
             accuracy = f'{drill.accuracy(hits):.1%}'
             self.label(576, 344, f'命中率 {accuracy}（{hits}/{drill.shots_fired}）',
@@ -3332,11 +3380,16 @@ class Interface:
             self.label(576, 372, f'耗時 {drill.elapsed:.1f} 秒',
                        f'Time {drill.elapsed:.1f} seconds', 16, TEXT, 'center')
         else:
-            self.label(576, 350, f'被打中 {drill.hits_taken} 次',
-                       f'Hits taken {drill.hits_taken}', 17, TEXT, 'center')
-        self.button(350, 421, 216, 44, ('再練一次', 'Retry'), self.restart,
+            self.label(576, 350, f'存活 {drill.elapsed:.1f} 秒',
+                       f'Survived {drill.elapsed:.1f}s', 17, TEXT, 'center')
+        if self.can_record_training_score:
+            self.button(350, 407, 216, 40, ('登錄成績', 'Record score'), self.open_score_entry, GREEN, True)
+        else:
+            self.label(458, 427, '成績已登錄', 'Score recorded', 16, GREEN, 'center')
+        self.button(586, 407, 216, 40, ('排行榜', 'Leaderboard'), self.open_leaderboard, GOLD)
+        self.button(350, 467, 216, 44, ('再練一次', 'Retry'), self.restart,
                     BLUE, True, hotkey='R')
-        self.button(586, 421, 216, 44, ('返回訓練選單', 'Training menu'), self.choose_training)
+        self.button(586, 467, 216, 44, ('返回訓練選單', 'Training menu'), self.choose_training)
 
     def draw_result(self, victory, offset=0):
         game = self.game
@@ -3389,11 +3442,20 @@ class Interface:
 
     def draw_score_entry(self):
         self.overlay(331, 218, 490, 293)
-        self.label(576, 258, '登錄無限模式成績', 'Record Endless score', 24, GOLD, 'center')
-        waves, score = self.game.endless_cleared, self.run_score()
-        self.label(576, 296, f'守住 {waves} 波 · 分數 {score:,}',
-                   f'Waves cleared {waves} · Score {score:,}', 16, TEXT, 'center')
-        self.pixel_frame(SCORE_NAME_BOUNDS, FRAME_INSET, BLUE, step=4)
+        if self.score_entry_return_phase == 'training_result':
+            drill = self.drill
+            zh, en = TRAINING_NAMES[drill.kind]
+            self.label(576, 258, f'登錄{zh}成績', f'Record {en.lower()} score', 24, GOLD, 'center')
+            zh, en = DIFFICULTIES[drill.difficulty]
+            score = drill.result_score(self.game.kills)
+            self.label(576, 296, f'{zh} · 分數 {score:,}', f'{en} · Score {score:,}', 16, TEXT, 'center')
+        else:
+            self.label(576, 258, '登錄無限模式成績', 'Record Endless score', 24, GOLD, 'center')
+            waves, score = self.game.endless_cleared, self.run_score()
+            self.label(576, 296, f'守住 {waves} 波 · 分數 {score:,}',
+                       f'Waves cleared {waves} · Score {score:,}', 16, TEXT, 'center')
+        outline = BLUE if self.score_name_focused else BORDER
+        self.pixel_frame(SCORE_NAME_BOUNDS, FRAME_INSET, outline, step=4)
         ink, x, y = self.canvas, 396, 344
         ink.text(x, y, self.score_name, 18, TEXT, 'w', regular_digits=True)
         x += ink.text_width(self.score_name, 18)
@@ -3401,7 +3463,9 @@ class Interface:
         if composition:
             ink.text(x, y, composition, 18, GOLD, 'w', regular_digits=True)
         elif not self.score_name:
-            self.label(x, y, '輸入暱稱（可留空）', 'Nickname (optional)', 17, MUTED)
+            hint = (('輸入暱稱（可留空）', 'Nickname (optional)') if self.score_name_focused
+                    else ('點擊輸入暱稱', 'Click to enter a nickname'))
+            self.label(x, y, *hint, 17, MUTED)
         if self.score_save_error:
             self.label(576, 398, '儲存失敗，請再試一次。', 'Could not save. Please try again.',
                        14, RED, 'center')
@@ -3411,33 +3475,58 @@ class Interface:
         self.button(590, 430, 180, 42, ('儲存成績', 'Save score'), self.save_score, GREEN, True)
 
     def draw_leaderboard(self):
-        self.overlay(171, 86, 810, 548)
-        self.label(576, 128, '無限模式排行榜', 'Endless leaderboard', 30, GOLD, 'center')
-        self.label(576, 166, '依分數排序 · 舊成績沿用原有順序',
-                   'Ranked by score · Legacy entries keep their original order', 15, MUTED, 'center')
-        self.pixel_frame((207, 192, 738, 39), FRAME_INSET, BLUE, step=4)
-        self.label(245, 212, '名次', 'Rank', 14, BLUE, 'center')
-        self.label(287, 212, '暱稱', 'Nickname', 14, BLUE)
-        self.label(677, 212, '守住波次', 'Waves cleared', 14, BLUE, 'center')
-        self.label(855, 212, '分數', 'Score', 14, GOLD, 'center')
+        tab = self.leaderboard_tab
+        endless_board = tab == 'endless'
+        self.overlay(171, 76, 810, 568)
+        self.label(576, 114, '排行榜', 'Leaderboard', 30, GOLD, 'center')
+        for index, (key, title) in enumerate(LEADERBOARD_TABS):
+            self.button(247 + index * 224, 143, 210, 36, title,
+                        lambda key=key: self.select_leaderboard_tab(key), BLUE, primary=tab == key)
+        header_top = 195
+        if not endless_board:
+            for level, title in enumerate(DIFFICULTIES):
+                self.button(373 + level * 140, 188, 126, 30, title,
+                            lambda level=level: self.select_leaderboard_difficulty(level),
+                            GREEN, primary=level == self.leaderboard_difficulty, size=14)
+            header_top = 232
+        header_y = header_top + 19
+        self.pixel_frame((207, header_top, 738, 36), FRAME_INSET, BLUE, step=4)
+        self.label(245, header_y, '名次', 'Rank', 14, BLUE, 'center')
+        self.label(287, header_y, '暱稱', 'Nickname', 14, BLUE)
+        if endless_board:
+            self.label(677, header_y, '守住波次', 'Waves cleared', 14, BLUE, 'center')
+        else:
+            detail = (('命中率 · 耗時', 'Accuracy · Time') if tab == 'shooting'
+                      else ('存活時間', 'Survival time'))
+            self.label(677, header_y, *detail, 14, BLUE, 'center')
+        self.label(857, header_y, '分數', 'Score', 14, GOLD, 'center')
+        same_run = (self.leaderboard_return_phase == 'loss' if endless_board
+                    else self.leaderboard_return_phase == 'training_result'
+                    and self.drill is not None and self.drill.kind == tab)
         for rank, score in enumerate(self.leaderboard_scores, 1):
-            y = 251 + 31 * (rank - 1)
-            current = score.id == self.recorded_score_id and self.leaderboard_return_phase == 'loss'
+            y = header_top + 56 + (31 if endless_board else 29) * (rank - 1)
+            current = same_run and score.id == self.recorded_score_id
             if current or rank % 2:
                 fill = '#314b43' if current else FRAME_INSET
                 self.pixel_box((207, y - 14, 738, 28), fill, 3)
             color = GOLD if rank == 1 else GREEN if current else TEXT
             self.text(245, y, str(rank), 17, color, 'center')
             self.canvas.text(287, y, score.name, 16, color, 'w', regular_digits=True)
-            self.text(677, y, str(score.waves), 17, color, 'center')
-            points = '—' if score.score is None else f'{score.score:,}'
-            self.text(855, y, points, 17, color, 'center')
+            if endless_board:
+                self.text(677, y, str(score.waves), 17, color, 'center')
+                points = '—' if score.score is None else f'{score.score:,}'
+            else:
+                detail = (f'{score.accuracy:.1%} · {score.elapsed:.1f}s' if tab == 'shooting'
+                          else f'{score.elapsed:.1f}s')
+                self.text(677, y, detail, 15, color, 'center')
+                points = f'{score.score:,}'
+            self.text(857, y, points, 17, color, 'center')
         if self.leaderboard_error:
             self.label(576, 357, '無法讀取本機排行。', 'Could not load the local leaderboard.',
                        17, RED, 'center')
         elif not self.leaderboard_scores:
-            self.label(576, 357, '完成一局無限模式後，就能登錄成績。',
-                       'Finish an Endless run to record your score.', 17, MUTED, 'center')
+            self.label(576, 357, '此項目尚無成績', 'No scores recorded for this mode',
+                       17, MUTED, 'center')
         self.button(488, 577, 176, 39, ('返回', 'Back'), self.close_leaderboard, BLUE, True)
 
     def draw_exit_confirmation(self):

@@ -1,5 +1,6 @@
 """Headless regression checks for game controls, menus and local score storage."""
 
+from math import atan2, hypot, tau
 import sqlite3
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from i2p_game.artwork import TITLE_BACKGROUND
 from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT, FIELD
 from i2p_game.endless_view import Camera
 from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME
-from i2p_game.interface import Interface
+from i2p_game.interface import Interface, SCORE_NAME_BOUNDS
 from i2p_game.launcher import make_sniper_reticle
 from i2p_game.leaderboard import (
     LEADERBOARD_LIMIT, SCORE_NAME_LIMIT, Leaderboard, LeaderboardUnavailable,
@@ -118,9 +119,13 @@ class TrainingGroundTests(unittest.TestCase):
             for enemy in game.enemies:
                 enemy.hp = 0
             ui.tick(0.05)
-        self.assertEqual(game.phase, 'training_result')
+        self.assertEqual(game.phase, 'score_entry')
+        self.assertIsNone(ui.score_input_bounds)
         self.assertTrue(ui.drill.completed)
         self.assertFalse(ui.can_record_score)
+        ui.close_score_entry()
+        ui.tick(0.05)
+        self.assertEqual(game.phase, 'training_result')
 
         ui.start_training('shooting', 2)
         target = game.enemies[0]
@@ -172,8 +177,11 @@ class TrainingGroundTests(unittest.TestCase):
             self.assertEqual(ui.drill.difficulty, level)
             ui.drill.time_left = 0
             ui.tick(0.05)
-            self.assertEqual(game.phase, 'training_result')
+            self.assertEqual(game.phase, 'score_entry')
             self.assertTrue(ui.drill.completed)
+            ui.close_score_entry()
+            ui.tick(0.05)
+            self.assertEqual(game.phase, 'training_result')
 
     def test_training_patterns_vary_and_projectiles_can_miss_the_original_aim(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())
@@ -271,7 +279,7 @@ class TrainingGroundTests(unittest.TestCase):
         quick = drill.result_score(total)
         self.assertEqual(drill.accuracy(total), 1.0)
         self.assertGreater(quick, 0)
-        self.assertLessEqual(quick, 100)
+        self.assertLessEqual(quick, 999_999)
         drill.elapsed = 60
         slow = drill.result_score(total)
         self.assertLess(slow, quick)
@@ -280,12 +288,21 @@ class TrainingGroundTests(unittest.TestCase):
         self.assertEqual(drill.result_score(0), 0)
         ui.start_training('movement', 2)
         game, drill = ui.game, ui.drill
-        self.assertEqual(drill.result_score(0), 100)
+        self.assertEqual(drill.result_score(0), 0)
         for _ in range(2):
             game.enemies.append(game.new_regular_enemy(1, game.player_x, game.player_y))
         ui.tick(0.05)
         self.assertEqual(drill.hits_taken, 1)
-        self.assertEqual(drill.result_score(0), 80)
+        drill.elapsed = 10
+        drill.finish(game, completed=False)
+        self.assertEqual(drill.result_score(0), 240_000)
+        drill.elapsed = 40
+        drill.finish(game, completed=True)
+        self.assertEqual(drill.result_score(0), 959_999)
+        drill.hits_taken = 6
+        self.assertEqual(drill.result_score(0), 799_999)
+        drill.hits_taken = 0
+        self.assertEqual(drill.result_score(0), 999_999)
 
     def test_fan_warning_and_wall_gap_at_camera_edges(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())
@@ -299,20 +316,54 @@ class TrainingGroundTests(unittest.TestCase):
             self.assertGreater(FAN_WARNING[difficulty], BULLET_WARNING[difficulty])
 
         game = ui.game
-        top, height = game.field[1], game.field[3]
-        for y in (top + 16, top + height / 2, top + height - 16):
-            game.player_y = y
-            for zoom in (0, 0.6, 1):
-                camera = Camera.follow(FIELD, game.field, game.player_x, y, zoom)
-                view_top, view_height = camera.bounds[1], camera.bounds[3]
-                for barrage in (2, 5, 8):
-                    drill.barrages = barrage
-                    drill.queued_shots.clear()
-                    drill.spawn_barrage(game, zoom_out=zoom)
-                    lanes = sorted(shot.projectile.y for shot in drill.queued_shots)
-                    lower, upper = max(zip(lanes, lanes[1:]), key=lambda pair: pair[1] - pair[0])
-                    self.assertGreater(lower, view_top + 0.2 * view_height)
-                    self.assertLess(upper, view_top + 0.8 * view_height)
+        for axis, barrage_indices in ((1, (2, 8, 14)), (0, (5, 11, 17))):
+            start, size = game.field[axis], game.field[axis + 2]
+            for position in (start + 16, start + size / 2, start + size - 16):
+                game.player_x, game.player_y = game.base
+                if axis == 0:
+                    game.player_x = position
+                else:
+                    game.player_y = position
+                for zoom in (0, 0.6, 1):
+                    camera = Camera.follow(FIELD, game.field, game.player_x, game.player_y, zoom)
+                    view_start, view_size = camera.bounds[axis], camera.bounds[axis + 2]
+                    for barrage in barrage_indices:
+                        drill.barrages = barrage
+                        drill.queued_shots.clear()
+                        drill.spawn_barrage(game, zoom_out=zoom)
+                        projectiles = [shot.projectile for shot in drill.queued_shots]
+                        if axis == 0:
+                            self.assertTrue(all(shot.vx == 0 and shot.vy for shot in projectiles))
+                            lanes = sorted(shot.x for shot in projectiles)
+                        else:
+                            self.assertTrue(all(shot.vy == 0 and shot.vx for shot in projectiles))
+                            lanes = sorted(shot.y for shot in projectiles)
+                        lower, upper = max(zip(lanes, lanes[1:]), key=lambda pair: pair[1] - pair[0])
+                        self.assertGreater(lower, view_start + 0.2 * view_size)
+                        self.assertLess(upper, view_start + 0.8 * view_size)
+
+    def test_radial_barrage_warns_then_fires_evenly_around_one_origin(self):
+        ui = Interface(Mock(chinese=False), leaderboard=Mock())
+        for difficulty, count in enumerate((8, 12, 18)):
+            ui.start_training('movement', difficulty)
+            game, drill = ui.game, ui.drill
+            drill.barrages = 4
+            drill.spawn_barrage(game)
+            shots = drill.queued_shots
+            self.assertEqual(len(shots), count)
+            (x, y), = {(shot.projectile.x, shot.projectile.y) for shot in shots}
+            self.assertGreaterEqual(hypot(x - game.player_x, y - game.player_y), BULLET_DISTANCE - 1e-6)
+            self.assertEqual({shot.delay for shot in shots}, {FAN_WARNING[difficulty]})
+            angles = sorted(atan2(shot.projectile.vy, shot.projectile.vx) for shot in shots)
+            for first, second in zip(angles, angles[1:] + [angles[0] + tau]):
+                self.assertAlmostEqual(second - first, tau / count)
+            drill.barrage_wait = drill.chaser_wait = 10
+            ui.tick(0.05)
+            self.assertFalse(game.projectiles)
+            for _ in range(31):
+                ui.tick(0.05)
+            self.assertFalse(drill.queued_shots)
+            self.assertTrue(game.projectiles)
 
     def test_wandering_targets_change_course_and_expired_chasers_are_replaced(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())
@@ -562,6 +613,141 @@ class PauseNavigationTests(unittest.TestCase):
 
 
 class LeaderboardTests(unittest.TestCase):
+    def test_drills_save_once_and_open_their_own_leaderboard_tabs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'scores.sqlite3'
+            board = Leaderboard(path)
+            board.add('Endless', 12, 50, score=400_000)
+            ui = Interface(Mock(chinese=False), leaderboard=board)
+            for mode in ('shooting', 'movement'):
+                with self.subTest(mode=mode):
+                    ui.start_training(mode, 2)
+                    ui.game.kills = 8 if mode == 'shooting' else 0
+                    ui.drill.elapsed = 24
+                    ui.drill.shots_fired = 10
+                    ui.drill.hits_taken = 2 if mode == 'movement' else 0
+                    ui.drill.finish(ui.game, completed=True)
+                    ui.open_score_entry()
+                    self.assertEqual(ui.game.phase, 'score_entry')
+                    ui.close_score_entry()
+                    self.assertEqual(ui.game.phase, 'training_result')
+                    ui.open_score_entry()
+                    ui.drawn_phase = 'score_entry'
+                    ui.score_text_input('Ignored')
+                    ui.score_text_editing('Ignored')
+                    self.assertEqual((ui.score_name, ui.score_composition), ('', ''))
+                    x, y, _, _ = SCORE_NAME_BOUNDS
+                    ui.click(x + 5, y + 5)
+                    self.assertEqual(ui.score_input_bounds, SCORE_NAME_BOUNDS)
+                    ui.score_text_editing('候選')
+                    self.assertEqual(ui.score_composition, '候選')
+                    ui.score_text_input(mode)
+                    self.assertEqual(ui.score_composition, '')
+                    ui.click(0, 0)
+                    self.assertIsNone(ui.score_input_bounds)
+                    ui.score_text_input('Ignored')
+                    self.assertEqual(ui.score_name, mode)
+                    ui.save_score()
+                    self.assertEqual((ui.game.phase, ui.leaderboard_tab), ('leaderboard', mode))
+                    self.assertEqual(ui.leaderboard_difficulty, 2)
+                    self.assertEqual([score.name for score in ui.leaderboard_scores], [mode])
+                    saved, = Leaderboard(path).top_training(mode)
+                    self.assertEqual((saved.name, saved.difficulty), (mode, 2))
+                    self.assertEqual(saved.score, ui.drill.result_score(ui.game.kills))
+                    self.assertEqual((saved.accuracy, saved.elapsed, saved.hits_taken),
+                                     ((0.8, 24, 0) if mode == 'shooting' else (0.0, 24, 2)))
+                    ui.select_leaderboard_tab('endless')
+                    self.assertEqual([entry.name for entry in ui.leaderboard_scores], ['Endless'])
+                    ui.close_leaderboard()
+                    ui.open_score_entry()
+                    self.assertEqual(ui.game.phase, 'training_result')
+                    self.assertEqual(len(board.top_training(mode)), 1)
+
+    def test_training_difficulty_buttons_filter_before_the_leaderboard_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            board = Leaderboard(Path(directory) / 'scores.sqlite3')
+            for mode in ('shooting', 'movement'):
+                for difficulty in range(3):
+                    for index in range(LEADERBOARD_LIMIT + 1):
+                        board.add_training(f'{mode}-{difficulty}-{index}', mode, difficulty, 900_000,
+                                           accuracy=0.9, elapsed=20, hits_taken=0)
+            ui = Interface(Mock(chinese=False), leaderboard=board)
+            ui.open_leaderboard()
+            for index, mode in enumerate(('shooting', 'movement'), 1):
+                ui.buttons.clear()
+                ui.draw_leaderboard()
+                ui.click_button(index)
+                for difficulty in range(3):
+                    ui.buttons.clear()
+                    ui.draw_leaderboard()
+                    ui.click_button(3 + difficulty)
+                    self.assertEqual(ui.leaderboard_difficulty, difficulty)
+                    self.assertEqual([score.name for score in ui.leaderboard_scores],
+                                     [f'{mode}-{difficulty}-{i}' for i in range(LEADERBOARD_LIMIT)])
+
+    def test_training_boards_break_ties_by_difficulty_then_registration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            board = Leaderboard(Path(directory) / 'scores.sqlite3')
+            for name, drill, difficulty, elapsed in (
+                ('Easy', 'movement', 0, 20), ('Hard', 'movement', 2, 40),
+                ('Hard later', 'movement', 2, 40), ('Lower', 'movement', 2, 10),
+                ('Other drill', 'shooting', 2, 20),
+            ):
+                board.add_training(name, drill, difficulty, 100,
+                                   accuracy=0, elapsed=elapsed, hits_taken=0)
+            self.assertEqual([entry.score for entry in board.top_training('movement')],
+                             [999_999, 999_999, 999_999, 250_000])
+            self.assertEqual([entry.name for entry in board.top_training('movement')],
+                             ['Hard', 'Hard later', 'Easy', 'Lower'])
+            self.assertEqual([entry.name for entry in board.top_training('shooting')], ['Other drill'])
+
+    def test_legacy_training_scores_scale_once_and_accept_new_six_digit_scores(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'scores.sqlite3'
+            database = sqlite3.connect(path)
+            with database:
+                database.execute("""
+                    CREATE TABLE training_scores (
+                        id INTEGER PRIMARY KEY, name TEXT, drill TEXT, difficulty INTEGER,
+                        score INTEGER CHECK (score BETWEEN 0 AND 100),
+                        accuracy REAL, elapsed REAL, hits_taken INTEGER
+                    )
+                """)
+                database.execute("INSERT INTO training_scores VALUES (7, 'Legacy', 'shooting', 1, 62, .545, 8.8, 0)")
+            database.close()
+
+            board = Leaderboard(path)
+            old, = board.top_training('shooting')
+            self.assertEqual((old.id, old.score, old.accuracy, old.elapsed), (7, 619_999, .545, 8.8))
+            new_id = board.add_training('New', 'shooting', 1, 999_999,
+                                        accuracy=1, elapsed=5, hits_taken=0)
+            new, previous = Leaderboard(path).top_training('shooting')
+            self.assertEqual((new.id, new.score, previous), (new_id, 999_999, old))
+            with self.assertRaises(LeaderboardUnavailable):
+                board.add_training('Invalid', 'shooting', 1, 1_000_000, accuracy=1, elapsed=5, hits_taken=0)
+
+    def test_previous_full_scores_are_capped_and_tiebreakers_still_apply(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'scores.sqlite3'
+            with sqlite3.connect(path) as database:
+                database.execute("""
+                    CREATE TABLE endless_scores (id INTEGER PRIMARY KEY, name, waves, auditorium_hp, score)
+                """)
+                database.execute("""
+                    CREATE TABLE training_scores_million
+                        (id INTEGER PRIMARY KEY, name, drill, difficulty, score, accuracy, elapsed, hits_taken)
+                """)
+                database.execute("INSERT INTO endless_scores VALUES (1, 'Old', 10, 50, 1000000)")
+                database.execute("INSERT INTO training_scores_million VALUES (1, 'Old', 'movement', 0, 1000000, 0, 20, 0)")
+            board = Leaderboard(path)
+            board.add('New', 11, 50, 999_999)
+            board.add_training('New', 'movement', 2, 999_999, accuracy=0, elapsed=40, hits_taken=0)
+            for scores in (board.top(), board.top_training('movement')):
+                self.assertEqual([(entry.name, entry.score) for entry in scores],
+                                 [('New', 999_999), ('Old', 999_999)])
+            with self.assertRaises(LeaderboardUnavailable):
+                board.add('Invalid', 11, 50, 1_000_000)
+
     def test_legacy_database_migrates_and_ranked_scores_sort_first(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'scores.sqlite3'
@@ -579,7 +765,7 @@ class LeaderboardTests(unittest.TestCase):
             higher = board.add('Higher', 8, 0, score=200)
             self.assertEqual([score.id for score in Leaderboard(path).top()],
                              [higher, first, second, 1])
-            for invalid in (-1, 1_000_001, 1.5):
+            for invalid in (-1, 1_000_000, 1.5):
                 with self.assertRaises(LeaderboardUnavailable):
                     board.add('Invalid', 9, 0, score=invalid)
 
