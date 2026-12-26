@@ -66,8 +66,20 @@ class ResourceFeedbackTests(unittest.TestCase):
         game.remove_defeated()
         self.assertCountEqual([fx.style for fx in game.attack_effects],
                               ['giant_split', 'shell_break', 'defeat'])
-        self.assertEqual([drop.energy for drop in game.drops], [False, True, True])
+        self.assertEqual([drop.energy for drop in game.drops], [False, True])
         self.assertFalse(game.pickup_pulses)
+
+    def test_only_endless_enemies_drop_extra_energy(self):
+        for mode, difficulty, parts, energy in (
+            ('standard', 'normal', 1, 1), ('standard', 'hard', 2, 2), ('endless', 'normal', 1, 2),
+        ):
+            with self.subTest(mode=mode, difficulty=difficulty):
+                game = Game()
+                game.reset(difficulty, mode=mode)
+                game.enemies = [Enemy(0, 300, 250, 0, 100)]
+                game.remove_defeated()
+                flags = [drop.energy for drop in game.drops]
+                self.assertEqual((flags.count(False), flags.count(True)), (parts, energy))
 
     def test_multiple_pickups_share_one_pulse_per_type_and_expire_independently(self):
         game = Game()

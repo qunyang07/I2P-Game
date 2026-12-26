@@ -59,8 +59,9 @@ BOSS_NOTICE_TIME = 1.85
 # Real seconds. The body bursts and drops its loot partway through the scene.
 BOSS_DEATH_TIME = 2.8
 BOSS_BURST_TIME = 1.7
-# Energy dropped for every part when an enemy is defeated.
-ENERGY_PER_PART = 2
+# Energy dropped for every part when an enemy is defeated. Only Endless, where
+# defenses upgrade without a cap, needs the extra energy.
+ENERGY_PER_PART = {'standard': 1, 'endless': 2}
 LEVEL_EFFECT_TIME = 1.15
 READY_TIME = 1.3
 START_TIME = 0.8
@@ -1912,7 +1913,7 @@ class Game:
                 parts = (2 if hard else 1) + int(self.night_event)
                 if enemy.elite:
                     parts *= late_waves.ELITE_LOOT_MULTIPLIER
-            rewards = (False,) * parts + (True,) * (parts * ENERGY_PER_PART)
+            rewards = (False,) * parts + (True,) * (parts * ENERGY_PER_PART[self.mode])
             if boss:
                 self.boss_deaths.append(BossDeath(enemy, rewards))
                 continue

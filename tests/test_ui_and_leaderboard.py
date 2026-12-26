@@ -1,5 +1,6 @@
 """Headless regression checks for game controls, menus and local score storage."""
 
+from contextlib import closing
 from math import atan2, hypot, tau
 import sqlite3
 import tempfile
@@ -725,7 +726,8 @@ class LeaderboardTests(unittest.TestCase):
     def test_previous_full_scores_are_capped_and_tiebreakers_still_apply(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'scores.sqlite3'
-            with sqlite3.connect(path) as database:
+            # Closing matters: Windows cannot delete a file that is still open.
+            with closing(sqlite3.connect(path)) as database, database:
                 database.execute("""
                     CREATE TABLE endless_scores (id INTEGER PRIMARY KEY, name, waves, auditorium_hp, score)
                 """)
