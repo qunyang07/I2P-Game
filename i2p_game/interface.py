@@ -131,7 +131,6 @@ class Interface:
         self.muted = False
         self.music_muted = False
         self.button_click_pending = False
-        self.training = False
         self.choosing_training = False
         self.drill = None
         self.choosing_drill = None
@@ -580,11 +579,12 @@ class Interface:
         }
         if self.choosing_training:
             index = self.focused_button_index
-            if direction in ('left', 'right') and index < 3:
+            choices = len(self.buttons) - 1
+            if direction in ('left', 'right') and index < choices:
                 step = -1 if direction == 'left' else 1
-                self.focused_button_index = (index + step) % 3
+                self.focused_button_index = (index + step) % choices
             elif direction in ('up', 'down'):
-                self.focused_button_index = 0 if index == 3 else 3
+                self.focused_button_index = 0 if index == choices else choices
             return
         if self.choosing_difficulty:
             neighbors = {
@@ -749,7 +749,6 @@ class Interface:
 
     def reset_session_controls(self):
         self.stop_sounds()
-        self.training = False
         self.choosing_training = False
         self.drill = None
         self.choosing_drill = None
@@ -809,27 +808,16 @@ class Interface:
         self.choose_training()
         self.choosing_drill = 'movement'
 
-    def start_training(self, drill=None, difficulty=0):
+    def start_training(self, drill, difficulty=0):
         self.start_endless()
-        self.training = True
-        if drill is not None:
-            self.drill = TrainingDrill(drill, difficulty)
-            self.drill.start(self.game)
-            if drill == 'movement':
-                self.endless_zoom = self.endless_zoom_target = 0.6
-            return
-        self.game.parts = self.game.energy = 100
-        self.game.dev_toggle_invincible()
-        self.game.opening_age = None
-        self.game.message('關閉控制台即可建造，或選擇自由對練',
-                          'Close the controls to build, or choose Free practice')
-        self.set_developer_open(True)
+        self.drill = TrainingDrill(drill, difficulty)
+        self.drill.start(self.game)
+        if drill == 'movement':
+            self.endless_zoom = self.endless_zoom_target = 0.6
 
     def restart(self):
         if self.drill is not None:
             self.start_training(self.drill.kind, self.drill.difficulty)
-        elif self.training:
-            self.start_training()
         elif self.game.tutorial_active:
             self.start_tutorial()
         else:
@@ -1236,9 +1224,6 @@ class Interface:
                     self.set_developer_open(False)
             elif key == 'i':
                 self.game.dev_toggle_invincible()
-            elif (key == 'f' and self.training and not self.developer_placing_enemy
-                  and self.game.phase in ('combat', 'prepare')):
-                self.toggle_training_practice()
             elif key in ('+', '=', 'kp_plus'):
                 self.adjust_developer_resources(self.developer_resource_step,
                                                 self.developer_resource_step)
@@ -2625,10 +2610,7 @@ class Interface:
                 self.label(868, 311, '橘紅箭頭提示彈幕方向', 'Orange arrows show barrage direction', 12, RED)
                 self.label(868, 337, '追兵血條顯示剩餘時間', 'Chaser bars show time left', 13, GOLD)
             return
-        elif self.training:
-            self.label(868, 135, '訓練場 · F3 控制台', 'Training ground · F3 controls', 13, BLUE)
-        else:
-            self.label(868, 135, '戰況', 'STATUS', 15, MUTED)
+        self.label(868, 135, '戰況', 'STATUS', 15, MUTED)
         if game.phase == 'prepare' or (game.phase == 'pause' and self.before_pause == 'prepare'):
             self.draw_preparation()
             return
@@ -2646,8 +2628,6 @@ class Interface:
             mode_name = ('困難模式', 'HARD MODE') if game.difficulty == 'hard' else (
                 '普通模式', 'NORMAL',
             )
-        if game.free_practice:
-            mode_name = ('自由對練', 'FREE PRACTICE')
         self.label(868, 158, *mode_name, 12, mode_color)
         self.label(868, 184, f'第 {game.wave + 1} 波', f'Wave {game.wave + 1}', 26)
         self.label(868, 218, f'剩餘敵人   {left}', f'Enemies remaining   {left}', 17)
@@ -2689,8 +2669,7 @@ class Interface:
         endless_mode = game.mode == 'endless'
         pending = wave_events.EVENTS.get(game.next_event) if endless_mode else None
         if endless_mode:
-            heading = (('訓練場・備戰', 'Training preparation') if self.training
-                       else ('無限模式・備戰', 'Endless preparation'))
+            heading = ('無限模式・備戰', 'Endless preparation')
         elif game.boss_preparation:
             heading = ('Boss 戰前備戰', 'Boss preparation')
         else:
@@ -2937,10 +2916,9 @@ class Interface:
             options = (
                 (('射擊訓練', 'Shooting'), self.choose_shooting_difficulty, RED),
                 (('走位訓練', 'Movement'), self.choose_movement_difficulty, BLUE),
-                (('自由訓練', 'Free training'), self.start_training, GREEN),
             )
             for index, (title, action, color) in enumerate(options):
-                self.button(364 + 144 * index, 349, 136, 44, title, action, color, True, size=15)
+                self.button(364 + 218 * index, 349, 206, 44, title, action, color, True, size=15)
             self.button(499, 401, 154, 32, ('返回', 'Back'), self.back_to_mode_selection,
                         size=12, hotkey='Esc')
             return
@@ -3704,12 +3682,6 @@ class Interface:
         self.scene.boss_count = self.game.boss_encounters
         self.developer_placing_enemy = False
 
-    def toggle_training_practice(self):
-        self.game.toggle_free_practice()
-        self.scene = SceneEffects()
-        self.scene.boss_count = self.game.boss_encounters
-        self.developer_placing_enemy = False
-
     def cycle_developer_enemy(self, direction=1):
         self.developer_enemy_kind = (
             self.developer_enemy_kind + direction
@@ -3785,11 +3757,9 @@ class Interface:
         game = self.game
         x, y, width, height = self.developer_panel_bounds()
         self.overlay(x, y, width, height)
-        if not self.training:
-            self.pixel_frame((x + 14, y + 12, 102, 24), FRAME_INSET, BLUE, step=3, rim=1)
-            self.label(x + 65, y + 24, 'DEV  /  LIVE', 'DEV  /  LIVE', 11, BLUE, 'center')
-        title = ('訓練控制台', 'Training controls') if self.training else ('開發者控制台', 'Developer console')
-        self.label(x + 20, y + 52, *title, 23, TEXT)
+        self.pixel_frame((x + 14, y + 12, 102, 24), FRAME_INSET, BLUE, step=3, rim=1)
+        self.label(x + 65, y + 24, 'DEV  /  LIVE', 'DEV  /  LIVE', 11, BLUE, 'center')
+        self.label(x + 20, y + 52, '開發者控制台', 'Developer console', 23, TEXT)
         self.label(x + width - 20, y + 52, 'F3 關閉', 'F3 close', 13, MUTED, 'e')
         self.canvas.line((x + 18, y + 69), (x + width - 18, y + 69), FRAME_EDGE, 2)
 
@@ -3855,12 +3825,6 @@ class Interface:
         self.button(x + 18, y + 308, 144, 34, ('無敵切換 (I)', 'Invincible (I)'),
                     game.dev_toggle_invincible, GREEN if game.dev_invincible else BLUE,
                     size=14)
-
-        if self.training and game.phase in ('combat', 'prepare'):
-            practice = (('返回備戰', 'Back to prep') if game.free_practice
-                        else ('自由對練', 'Free practice'))
-            self.button(x + 174, y + 308, 154, 34, practice,
-                        self.toggle_training_practice, PURPLE, size=14, hotkey='F')
 
         self.label(x + 20, y + 354, '設定起始波次', 'STARTING WAVE', 12, MUTED)
         self.button(x + 18, y + 361, 52, 36, ('−', '−'),

@@ -11,9 +11,8 @@ from unittest.mock import Mock, patch
 import pygame
 
 from i2p_game.artwork import TITLE_BACKGROUND
-from i2p_game.config import BOSS_KIND, BOSS_PHASE_COUNT, FIELD, PLAYER_PROJECTILE_HIT_RADIUS
+from i2p_game.config import FIELD, PLAYER_PROJECTILE_HIT_RADIUS
 from i2p_game.endless_view import Camera
-from i2p_game.game import BOSS_DEATH_TIME, BOSS_NOTICE_TIME
 from i2p_game.interface import Interface, SCORE_NAME_BOUNDS
 from i2p_game.launcher import make_sniper_reticle
 from i2p_game.leaderboard import (
@@ -69,36 +68,29 @@ class TrainingGroundTests(unittest.TestCase):
             ui.tick(0.05)
         self.assertEqual(len(ui.game.projectiles), 3)
 
-    def test_main_menu_opens_training_and_restart_keeps_it_unranked(self):
+    def test_training_menu_offers_only_shooting_and_movement(self):
         ui = Interface(Mock(chinese=False), leaderboard=Mock())
         ui.draw()
-        ui.key_down('right')
-        ui.key_up('right')
-        ui.key_down('right')
-        ui.key_up('right')
-        ui.key_down('enter')
-        ui.key_up('enter')
+        ui.click_button(2)
         self.assertTrue(ui.choosing_training)
         ui.draw()
-        self.assertEqual([b.action for b in ui.buttons[:3]],
-                         [ui.choose_shooting_difficulty, ui.choose_movement_difficulty, ui.start_training])
-        for _ in range(2):
-            ui.key_down('right')
-            ui.key_up('right')
-        ui.key_down('enter')
-        self.assertTrue(ui.training)
-        self.assertTrue(ui.developer_open)
-        self.assertTrue(ui.game.dev_invincible)
-        self.assertEqual((ui.game.parts, ui.game.energy), (100, 100))
-        self.assertFalse(ui.can_record_score)
+        self.assertEqual([b.action for b in ui.buttons],
+                         [ui.choose_shooting_difficulty, ui.choose_movement_difficulty,
+                          ui.back_to_mode_selection])
+        ui.move_title_focus('right')
+        self.assertTrue(ui.activate_focused_button())
+        ui.draw()
+        ui.move_title_focus('right')
+        ui.move_title_focus('right')
+        self.assertTrue(ui.activate_focused_button())
+        self.assertEqual((ui.drill.kind, ui.drill.difficulty), ('movement', 2))
+        self.assertFalse(ui.developer_open)
 
         ui.restart()
-        self.assertTrue(ui.training)
-        self.assertTrue(ui.developer_open)
+        self.assertEqual((ui.drill.kind, ui.drill.difficulty), ('movement', 2))
         self.assertFalse(ui.can_record_score)
         ui.start_endless()
-        self.assertFalse(ui.training)
-        self.assertFalse(ui.game.dev_invincible)
+        self.assertIsNone(ui.drill)
         self.assertTrue(ui.can_record_score)
 
     def test_shooting_has_multiple_waves_fixed_player_and_results(self):
@@ -460,93 +452,6 @@ class TrainingGroundTests(unittest.TestCase):
         new, = game.enemies
         self.assertNotEqual((new.x, new.y), old_position)
         self.assertGreater(ui.drill.chaser_time_left[id(new)], 3)
-
-    def test_free_practice_uses_placed_enemies_and_preserves_defenses(self):
-        ui = Interface(Mock(chinese=False), leaderboard=Mock())
-        ui.start_training()
-        game = ui.game
-        game.build(0)
-        tower = game.towers[0]
-        ui.toggle_training_practice()
-        self.assertTrue(game.free_practice)
-        ui.set_developer_open(False)
-        ui.tick(0.05)
-        self.assertEqual(game.phase, 'combat')
-        self.assertFalse(game.enemies)
-        self.assertTrue(game.dev_place_enemy(0, 350, 280))
-        self.assertTrue(game.dev_place_enemy(0, 650, 280))
-        game.enemies[0].hp = 0
-        ui.tick(0.05)
-        self.assertEqual((game.phase, game.kills, game.endless_cleared), ('combat', 1, 0))
-        game.enemies[0].hp = 0
-        ui.tick(0.05)
-        self.assertFalse(game.enemies)
-        self.assertEqual((game.phase, game.kills, game.endless_cleared), ('prepare', 2, 0))
-        self.assertIn('F3', game.notice[1])
-        self.assertIn('Backspace', game.notice[1])
-        self.assertFalse(game.free_practice)
-        self.assertIs(game.towers[0], tower)
-        ui.start_next_wave()
-        self.assertEqual((game.phase, game.wave, game.spawned), ('combat', 0, 0))
-        ui.developer_set_wave(9)
-        self.assertEqual((game.wave, game.spawned), (9, 0))
-        self.assertFalse(ui.can_record_score)
-
-    def test_boss_practice_finishes_after_relic_and_level_up(self):
-        ui = Interface(Mock(chinese=False), leaderboard=Mock())
-        ui.start_training()
-        ui.toggle_training_practice()
-        ui.set_developer_open(False)
-        game = ui.game
-        self.assertTrue(game.dev_place_enemy(BOSS_KIND, 350, 280))
-        game.xp = game.next_xp - 1
-        for phase in range(BOSS_PHASE_COUNT):
-            game.enemies[0].hp = 0
-            game.update(BOSS_NOTICE_TIME if phase else 0.01, 0, 0)
-            self.assertEqual(game.phase, 'combat')
-        game.update(BOSS_DEATH_TIME, 0, 0)
-        self.assertEqual(game.phase, 'relic')
-        self.assertTrue(game.relics.choose(game, 0))
-        self.assertEqual(game.phase, 'upgrade')
-        self.assertTrue(game.choose_upgrade(0))
-        self.assertEqual(game.phase, 'prepare')
-        self.assertFalse(game.free_practice)
-        self.assertEqual((game.stats.bosses, game.endless_cleared), (1, 0))
-
-    def test_practice_preserves_next_wave_forecast_and_cleared_count(self):
-        for finish_early in (False, True):
-            with self.subTest(finish_early=finish_early):
-                ui = Interface(Mock(chinese=False), leaderboard=Mock())
-                ui.start_training()
-                ui.set_developer_open(False)
-                game = ui.game
-                ui.start_next_wave()
-                game.spawned = game.wave_total
-                with patch('i2p_game.game.wave_events.forecast', return_value='bears'):
-                    ui.tick(0.05)
-                self.assertEqual((game.phase, game.endless_cleared), ('prepare', 1))
-                bear_side = game.bear_side
-
-                for _ in range(2):
-                    ui.toggle_training_practice()
-                    self.assertIsNone(game.event)
-                    self.assertTrue(game.dev_place_enemy(0, 350, 280))
-                    if finish_early:
-                        ui.toggle_training_practice()
-                    else:
-                        game.enemies[0].hp = 0
-                        game.xp = game.next_xp - 1
-                        ui.tick(0.05)
-                        self.assertTrue(game.choose_upgrade(0))
-                    self.assertEqual((game.phase, game.wave, game.endless_cleared), ('prepare', 0, 1))
-                    self.assertEqual((game.next_event, game.bear_side), ('bears', bear_side))
-                    self.assertFalse(game.endless_ready)
-
-                ui.start_next_wave()
-                self.assertEqual((game.phase, game.wave, game.endless_cleared), ('combat', 1, 1))
-                self.assertEqual((game.event, game.bear_side), ('bears', bear_side))
-                self.assertIsNone(game.next_event)
-                self.assertGreater(game.rush_count, 0)
 
 
 class MouseCombatTests(unittest.TestCase):

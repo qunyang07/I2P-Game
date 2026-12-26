@@ -81,8 +81,6 @@ class Game:
         self.pads = endless.PADS if survival else ALL_PADS
         self.entrances = endless.ENTRANCES if survival else ENTRANCES
         self.endless_ready = survival
-        self.free_practice = False
-        self.practice_enemy_placed = False
         self.endless_cleared = 0
         self.standard_cleared = 0
         self.event = self.next_event = None
@@ -253,8 +251,6 @@ class Game:
     def dev_set_wave(self, wave):
         """Restart the selected wave for developer testing."""
         self.used_developer_tools = True
-        self.free_practice = False
-        self.practice_enemy_placed = False
         if self.mode == 'endless':
             self.wave = max(0, int(wave))
         else:
@@ -297,31 +293,6 @@ class Game:
         self.boss_phase = 0
         self.reset_boss_attacks()
 
-    def toggle_free_practice(self):
-        if not self.free_practice and self.phase == 'combat':
-            self.dev_set_wave(self.wave)
-        else:
-            self.clear_wave_field()
-        if not self.free_practice:
-            self.free_practice = True
-            self.phase = 'combat'
-            self.spawned = self.wave_total
-            self.message('自由對練：請放置敵人', 'Free practice: place enemies to fight')
-        else:
-            self.return_to_training_prep()
-            self.message('已清空戰場，可以建造或開始波次', 'Field cleared. Build or start a wave')
-
-    def return_to_training_prep(self):
-        self.free_practice = self.practice_enemy_placed = False
-        self.spawned = 0
-        self.spawn_wait = 0.75
-        self.charge_warned = False
-        self.phase = 'prepare'
-        self.endless_ready = self.endless_cleared <= self.wave
-        self.projectiles.clear()
-        self.lake_frogs.clear()
-        self.clear_dog_effects()
-
     def dev_place_enemy(self, kind_index, x, y):
         """Place a selected enemy at a chosen world position."""
         if not 0 <= kind_index < len(ENEMY_KINDS):
@@ -339,8 +310,6 @@ class Game:
             self.enemies[-1].facing_right = self.base[0] > x
         else:
             self.enemies.append(self.new_regular_enemy(kind_index, x, y))
-        if self.free_practice:
-            self.practice_enemy_placed = True
         self.used_developer_tools = True
         return True
 
@@ -2131,12 +2100,7 @@ class Game:
 
         if self.mode == 'endless':
             if self.spawned == self.wave_total and not self.enemies:
-                if not self.free_practice:
-                    self.finish_endless_wave()
-                elif self.practice_enemy_placed:
-                    self.return_to_training_prep()
-                    self.message('對練完成！F3 再練一次，或 Backspace 開始波次',
-                                 'Practice complete. F3 to practice again or Backspace to start a wave.')
+                self.finish_endless_wave()
             if self.xp >= self.next_xp:
                 self.offer_upgrades()
             return
